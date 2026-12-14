@@ -1,6 +1,7 @@
 #ifndef _CAST_CONTROL_H
 #define _CAST_CONTROL_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -80,6 +81,7 @@ struct MessageItem {
     uint8_t *msg;
     uint16_t msgLen;
     enum CastMessageType type;
+    uint16_t requestId;
 };
 
 struct MessageData {
@@ -99,6 +101,7 @@ struct CastState {
     char receiverId[64];
     char *appId;
     uint16_t requestId;
+    uint16_t lastResponseRequestId;
     struct MediaStatus mediaStatus;
 };
 
@@ -107,7 +110,7 @@ enum CastMessageType sendMessage(struct MessageQueueItem **item,
 void queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
         struct MessageData *data, enum CastMessageType waitFor);
 enum CastMessageType processData(struct MessageQueueItem **msgQueueItem,
-        struct MessageItem **item, struct CastState *cs, uint8_t *buf, uint16_t buflen);
+        struct MessageItem **item, struct CastState *cs, uint8_t *buf, size_t buflen);
 
 #endif
 

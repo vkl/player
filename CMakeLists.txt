@@ -8,7 +8,7 @@ project(player VERSION 1.0)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(ASAN_FLAGS "-fsanitize=address -g")
+set(ASAN_FLAGS "-fsanitize=address -g -Wall")
 
 find_package(OpenSSL REQUIRED)
 #option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
@@ -21,10 +21,16 @@ add_executable(player
     "${CMAKE_CURRENT_SOURCE_DIR}/proto/cast_channel.pb-c.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/proto/protobuf-c/protobuf-c.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/cjson/cJSON.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/xml/xml.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/cli.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cast_control.c")
+    "${CMAKE_CURRENT_SOURCE_DIR}/cast_control.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/media.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ssdp.c")
 
 target_link_libraries(player OpenSSL::SSL OpenSSL::Crypto)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(player PRIVATE -Wunused-variable -Wunused-function)
+endif()
 include_directories(proto)
 # Set the output directory for executables
 set_target_properties(player

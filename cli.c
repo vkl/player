@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <pthread.h> 
@@ -10,7 +9,9 @@
 
 extern int efd;
 
-void *interactive(void *arg) {
+void *
+interactive(void *arg)
+{
     uint64_t signal = 0;
     
     struct termios old_termios_p;

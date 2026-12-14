@@ -1,10 +1,148 @@
+#include <stdio.h>
 #include <sys/socket.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <unistd.h>
 
 #include "tls.h"
 
+static int print_err(const char *str, size_t len, void *u);
+
+SSL *
+create_ssl_connection(BIO **bio, const char *hostname)
+{
+    SSL_CTX *ctx = NULL;
+    SSL *ssl = NULL;
+    int timeout_connection = 5;
+    int ret;
+
+    if (bio == NULL || *bio == NULL) {
+        fprintf(stderr, "Cannot create SSL connection without a BIO\n\r");
+        return NULL;
+    }
+
+    ctx = SSL_CTX_new(TLS_client_method());
+    if (ctx == NULL) {
+        fprintf(stderr, "Failed to create the SSL_CTX\n\r");
+        goto err;
+    }
+
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+
+    if (!SSL_CTX_set_default_verify_paths(ctx)) {
+        fprintf(stderr, "Failed to set the default trusted certificate store\n\r");
+        goto err;
+    }
+
+    if (!SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION)) {
+        fprintf(stderr, "Failed to set the minimum TLS protocol version\n\r");
+        goto err;
+    }
+
+    ssl = SSL_new(ctx);
+    if (ssl == NULL) {
+        fprintf(stderr, "Failed to create the SSL object\n\r");
+        goto err;
+    }
+
+    SSL_set_bio(ssl, *bio, *bio);
+    *bio = NULL;
+
+    if (!SSL_set_tlsext_host_name(ssl, hostname)) {
+        fprintf(stderr, "Failed to set the SNI hostname\n\r");
+        goto err;
+    }
+
+    if (!SSL_set1_host(ssl, hostname)) {
+        fprintf(stderr, "Failed to set the certificate verification hostname\n\r");
+        goto err;
+    }
+
+    while ((ret = SSL_connect(ssl)) != 1) {
+        if (handle_io_failure(ssl, ret) == 1) {
+            continue; /* Retry */
+        }
+        printf("Failed to connect to server\n\r");
+        goto err; /* Cannot retry: error */
+    }
+
+    goto out;
+
+err:
+    ERR_print_errors_cb(print_err, NULL);
+    SSL_free(ssl);
+    if (*bio != NULL) {
+        BIO_free(*bio);
+        *bio = NULL;
+    }
+    SSL_CTX_free(ctx);
+    ssl = NULL;
+
+out:
+
+    return ssl;
+}
+
+void
+deinit_ssl_connection(SSL *ssl)
+{
+    if (ssl == NULL) {
+        return;
+    }
+    SSL_shutdown(ssl);
+    SSL_CTX *ctx = SSL_get_SSL_CTX(ssl);
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+}
+
+BIO *
+create_socket_bio(const char *hostname, const char *port, int family)
+{
+    BIO *bio = NULL;
+    int sock = -1;
+    BIO_ADDRINFO *res;
+    const BIO_ADDRINFO *ai = NULL;
+    int ret;
+    char host_port[strlen(hostname) + strlen(port) + 2];
+    sprintf(host_port, "%s:%s", hostname, port);
+
+    /*
+     * Lookup IP address info for the server.
+     */
+    if (!BIO_lookup_ex(hostname, port,
+                BIO_LOOKUP_CLIENT, family,
+                SOCK_STREAM, 0,
+                       &res)) {
+        fprintf(stderr, "BIO_lookup_ex failed\n\r");
+        ret = -1;
+        goto out;
+    }
+    BIO_ADDRINFO_free(res);
+
+    bio = BIO_new_connect(host_port);
+    if (bio == NULL) {
+        fprintf(stderr, "Failed to create connect BIO\n\r");
+        goto out;
+    }
+    BIO_set_nbio(bio, 1);
+
+    while ((ret = BIO_do_connect(bio)) <= 0) {
+        // if (BIO_should_retry(bio)) {
+        //     continue; /* Retry */
+        // }
+        if (ret <= 0) {
+            fprintf(stderr, "BIO_do_connect failed\n\r");
+            goto out;
+        }
+    }
+
+out:
+    return bio;
+}
 
 /* Helper function to create a BIO connected to the server */
-BIO *create_socket_bio(const char *hostname, const char *port, int family)
+BIO *
+create_socket_bio2(const char *hostname, const char *port, int family)
 {
     int sock = -1;
     BIO_ADDRINFO *res;
@@ -14,7 +152,9 @@ BIO *create_socket_bio(const char *hostname, const char *port, int family)
     /*
      * Lookup IP address info for the server.
      */
-    if (!BIO_lookup_ex(hostname, port, BIO_LOOKUP_CLIENT, family, SOCK_STREAM, 0,
+    if (!BIO_lookup_ex(hostname, port,
+                BIO_LOOKUP_CLIENT, family,
+                SOCK_STREAM, 0,
                        &res))
         return NULL;
 
@@ -30,12 +170,15 @@ BIO *create_socket_bio(const char *hostname, const char *port, int family)
          * errors on the OpenSSL stack in the event of a failure we use
          * OpenSSL's versions of these functions.
          */
-        sock = BIO_socket(BIO_ADDRINFO_family(ai), SOCK_STREAM, 0, 0);
+        sock = BIO_socket(BIO_ADDRINFO_family(ai),
+                SOCK_STREAM, 0,
+                BIO_SOCK_NONBLOCK);
         if (sock == -1)
             continue;
 
         /* Connect the socket to the server's address */
-        if (!BIO_connect(sock, BIO_ADDRINFO_address(ai), BIO_SOCK_NODELAY)) {
+        if (!BIO_connect(sock, BIO_ADDRINFO_address(ai),
+                BIO_SOCK_NODELAY)) {
             BIO_closesocket(sock);
             sock = -1;
             continue;
@@ -77,7 +220,8 @@ BIO *create_socket_bio(const char *hostname, const char *port, int family)
     return bio;
 }
 
-void wait_for_activity(SSL *ssl, int write)
+void
+wait_for_activity(SSL *ssl, int write)
 {
     fd_set fds;
     int width, sock;
@@ -112,7 +256,8 @@ void wait_for_activity(SSL *ssl, int write)
         select(width, &fds, NULL, NULL, NULL);
 }
 
-int handle_io_failure(SSL *ssl, int res)
+int
+handle_io_failure(SSL *ssl, int res)
 {
     switch (SSL_get_error(ssl, res)) {
     case SSL_ERROR_WANT_READ:
@@ -138,11 +283,18 @@ int handle_io_failure(SSL *ssl, int res)
         * information about it from SSL_get_verify_result().
         */
         if (SSL_get_verify_result(ssl) != X509_V_OK)
-            printf("Verify error: %s\n",
+            printf("Verify error: %s\n\r",
                 X509_verify_cert_error_string(SSL_get_verify_result(ssl)));
         return -1;
 
     default:
         return -1;
     }
+}
+
+static int
+print_err(const char *msg, size_t sz, void *arg)
+{
+    fprintf(stderr, "\r%s\r", msg);
+    return 0;
 }
