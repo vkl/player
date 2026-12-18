@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "avahi.h"
 #include "cast_control.h"
 #include "cli.h"
 #include "media.h"
@@ -35,19 +36,20 @@ usage()
 int
 main(int argc, char *argv[])
 {
-    if (argc != 5) {
-        usage();
-        return EXIT_FAILURE;
-    }
+    // if (argc != 5) {
+    //     usage();
+    //     return EXIT_FAILURE;
+    // }
 
-    const char *hostname = argv[1];
-    const char *port = argv[2];
+    // const char *hostname = NULL; //argv[1];
+    // const char *port = NULL; //argv[2];
+    const struct ChromecastDevice *current_device = NULL;
 
-    if (strcmp(argv[3], "--data") != 0) {
-        usage();
-        return EXIT_FAILURE;
-    }
-    const char *data_url = argv[4];
+    // if (strcmp(argv[3], "--data") != 0) {
+        // usage();
+        // return EXIT_FAILURE;
+    // }
+    // const char *data_url = argv[4];
 
     BIO *bio = NULL;
     SSL *ssl = NULL;
@@ -72,15 +74,61 @@ main(int argc, char *argv[])
     size_t mediacount = 0;
     struct timespec connectStart;
 
-    init_media(data_url, &data, &mediacount);
-    if (data == NULL) {
-        fprintf(stderr, "Failed to initialize media data\n\r");
-        goto end;
-    }
+    // init_media(data_url, &data, &mediacount);
+    // if (data == NULL) {
+    //     fprintf(stderr, "Failed to initialize media data\n\r");
+    //     goto end;
+    // }
 
     pthread_create(&interactive_id, NULL, interactive, NULL);
-    bio = create_socket_bio(hostname, port, AF_INET);
-    sock = bio == NULL ? -1 : BIO_get_fd(bio, NULL);
+
+
+    // sleep(1);
+
+    // print_log("this is the 1st log\n\r");
+    // sleep(1);
+    // print_log("this is the 2st log\n\r");
+    // sleep(1);
+    // print_log("this is the 3st log\n\r");
+    // sleep(1);
+    // print_log("this is the 4st log\n\r");
+    // sleep(1);
+    // print_log("this is the 5st log\n\r");
+    // sleep(1);
+    // print_log("this is the 6st log\n\r");
+    // sleep(1);
+    // print_log("this is the 7st log\n\r");
+    // sleep(1);
+    // print_log("this is the 8st log\n\r");
+    // sleep(1);
+    // print_log("this is the 9st log\n\r");
+    // sleep(1);
+    // print_log("this is the 10st log\n\r");
+    // sleep(1);
+    // print_log("this is the 11st log\n\r");
+    // sleep(1);
+    // print_log("this is the 12st log\n\r");
+    // sleep(1);
+    // print_log("this is the 13st log\n\r");
+    // sleep(1);
+    // print_log("this is the 14st log\n\r");
+    // sleep(1);
+    // print_log("this is the 15st log\n\r");
+    // sleep(1);
+    // print_log("this is the 16st log\n\r");
+    // sleep(1);
+    // print_log("this is the 17st log\n\r");
+    // sleep(1);
+    // print_log("this is the 18st log\n\r");
+    // sleep(1);
+    // print_log("this is the 19st log\n\r");
+    // sleep(1);
+    // print_log("this is the 20st log\n\r");
+    // sleep(1);
+
+    // goto end;
+    bio = NULL; // create_socket_bio(hostname, port, AF_INET);
+    sock = -1; // bio == NULL ? -1 : BIO_get_fd(bio, NULL);
     clock_gettime(CLOCK_MONOTONIC, &connectStart);
     ssdp_sock = start_discover_services();
     fds[0].fd = sock;
@@ -107,6 +155,8 @@ main(int argc, char *argv[])
     enum CastMessageType lastType = NONE;
     struct timespec waitStart;
 
+    init_avahi_client();
+
     for (;;) {
         bool receivedWaitForType = false;
 
@@ -116,19 +166,25 @@ main(int argc, char *argv[])
             goto end;
         }
 
-        if (ssl == NULL && bio != NULL &&
+        poll_avahi_client();
+
+        if ((ssl == NULL) && (bio != NULL) && (current_device != NULL) &&
                 (fds[0].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) {
-            printf("Socket ready for writing...\n\r");
-            printf("SSL is not connected yet. Attempting to create SSL connection...\n\r");
-            ssl = create_ssl_connection(&bio, hostname);
+            print_log("Socket ready for writing...\n\r");
+            print_log("SSL is not connected yet. Attempting to create SSL connection...\n\r");
+            ssl = create_ssl_connection(&bio, current_device->address);
             if (ssl == NULL) {
                 fprintf(stderr, "Failed to create SSL connection\n\r");
                 fds[0].fd = -1;
                 fds[0].events = 0;
                 clock_gettime(CLOCK_MONOTONIC, &connectStart);
             } else {
-                printf("SSL connection established successfully\n\r");
+                print_log("SSL connection established successfully\n\r");
                 fds[0].events = POLLIN;
+                queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
+                queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                queueMessage(&msgQueueItem, GET_MEDIA_STATUS, NULL, NONE);
             }
         }
 
@@ -225,24 +281,23 @@ main(int argc, char *argv[])
             uint64_t signal = 0;
             read(efd, &signal, sizeof(signal));
             if (signal == (char)'q') {
-                printf("Exiting...\n\r");
                 goto end;
             }
-            if (ssl == NULL) {
-                printf("SSL is not connected yet. Cannot process user input.\n\r");
-                continue;
-            }
+            // if (ssl == NULL) {
+                // printf("SSL is not connected yet. Cannot process user input.\n\r");
+                // continue;
+            // }
             switch (signal) {
                 case (char)'x':
                     queueMessage(&msgQueueItem, CLOSE, NULL, NONE);
                     queueMessage(&msgQueueItem, GET_STATUS, NULL, NONE);
                     break;
-                case (char)'c':
-                    queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
-                    queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
-                    queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
-                    queueMessage(&msgQueueItem, GET_MEDIA_STATUS, NULL, NONE);
-                    break;
+                // case (char)'c':
+                //     queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                //     queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
+                //     queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                //     queueMessage(&msgQueueItem, GET_MEDIA_STATUS, NULL, NONE);
+                //     break;
                 case (char)'s':
                     queueMessage(&msgQueueItem, STOP, NULL, NONE);
                     break;
@@ -272,27 +327,35 @@ main(int argc, char *argv[])
                     break;
                 default:
                     if (signal >= '0' && signal <= '9') {
-                        if (data == NULL) {
-                            fprintf(stderr, "Media data is not initialized\n\r");
-                            break;
-                        }
-                        size_t index = (size_t)((char)signal - '0');
-                        if (index >= mediacount) {
-                            fprintf(stderr,
-                                    "Invalid media index: %c\n\r", (char)signal);
-                            break;
-                        }
-                        struct MessageData *selectedData = &data[index];
-                        queueMessage(&msgQueueItem, LOAD,
-                                selectedData,
-                                (selectedData->size > 1) ? MEDIA_STATUS : NONE);
-                        if (selectedData->size > 1) {
-                            printf("Queueing additional media items for index: %c\n\r", (char)signal);
-                            queueMessage(&msgQueueItem,
-                                    QUEUE_INSERT,
-                                    selectedData, NONE);
+                        current_device = get_chromecast_device((char)signal - '0');
+                        if (current_device == NULL) {
+                            print_log("no such chromecast device [%c]\n\r", (unsigned char)signal);
+                        } else {
+                            print_log("select chromcast device: %s\n\r", current_device->address);
                         }
                     }
+                    // if (signal >= '0' && signal <= '9') {
+                    //     if (data == NULL) {
+                    //         fprintf(stderr, "Media data is not initialized\n\r");
+                    //         break;
+                    //     }
+                    //     size_t index = (size_t)((char)signal - '0');
+                    //     if (index >= mediacount) {
+                    //         fprintf(stderr,
+                    //                 "Invalid media index: %c\n\r", (char)signal);
+                    //         break;
+                    //     }
+                    //     struct MessageData *selectedData = &data[index];
+                    //     queueMessage(&msgQueueItem, LOAD,
+                    //             selectedData,
+                    //             (selectedData->size > 1) ? MEDIA_STATUS : NONE);
+                    //     if (selectedData->size > 1) {
+                    //         printf("Queueing additional media items for index: %c\n\r", (char)signal);
+                    //         queueMessage(&msgQueueItem,
+                    //                 QUEUE_INSERT,
+                    //                 selectedData, NONE);
+                    //     }
+                    // }
                     break;
             }
         }
@@ -310,7 +373,7 @@ main(int argc, char *argv[])
             }
         }
 
-        if (ssl == NULL) {
+        if ((ssl == NULL) && (current_device != NULL)) {
             clock_gettime(CLOCK_MONOTONIC, &end);
             elapsed = ((end.tv_sec - connectStart.tv_sec) * 1000) +
                     ((end.tv_nsec - connectStart.tv_nsec) / 1e6);
@@ -318,7 +381,10 @@ main(int argc, char *argv[])
                 if (bio != NULL) {
                     BIO_free(bio);
                 }
-                bio = create_socket_bio(hostname, port, AF_INET);
+                char port[10];
+                snprintf(port, 10, "%d", current_device->port);
+                bio = create_socket_bio(current_device->address,
+                    port, AF_INET);
                 sock = bio == NULL ? -1 : BIO_get_fd(bio, NULL);
                 fds[0].fd = sock;
                 fds[0].events = bio == NULL ? 0 : POLLIN | POLLOUT;
@@ -327,13 +393,15 @@ main(int argc, char *argv[])
             continue;
         }
 
-        /* Send a heartbeat every four seconds. */
-        clock_gettime(CLOCK_MONOTONIC, &end);
-        elapsed = ((end.tv_sec - start.tv_sec) * 1000) +
-                ((end.tv_nsec - start.tv_nsec) / 1e6);
-        if (elapsed >= 4000) {
-            queueMessage(&msgQueueItem, PING, NULL, NONE);
-            clock_gettime(CLOCK_MONOTONIC, &start);
+        if (ssl != NULL) {
+            /* Send a heartbeat every four seconds. */
+            clock_gettime(CLOCK_MONOTONIC, &end);
+            elapsed = ((end.tv_sec - start.tv_sec) * 1000) +
+                    ((end.tv_nsec - start.tv_nsec) / 1e6);
+            if (elapsed >= 4000) {
+                queueMessage(&msgQueueItem, PING, NULL, NONE);
+                clock_gettime(CLOCK_MONOTONIC, &start);
+            }
         }
 
         /* Enable socket writes while messages are queued. */
@@ -365,6 +433,7 @@ end:
         curr = curr->next;
         free(tmp);
     }
+    deinit_avahi_client();
     stop_discover_services(ssdp_sock);
     deinit_ssl_connection(ssl);
     BIO_free(bio);

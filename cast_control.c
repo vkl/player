@@ -10,6 +10,8 @@
 #include "cast_message.h"
 #include "cast_control.h"
 
+#include "cli.h"
+
 enum CastMessageType
 processData(struct MessageQueueItem **msgQueueItem,
         struct MessageItem **msgItem, struct CastState *cs,
@@ -36,17 +38,17 @@ processData(struct MessageQueueItem **msgQueueItem,
         goto done;
     }
 
-    // printf("%s %s -> %s\n\r",
-    //         cast_msg->source_id ? cast_msg->source_id : "",
-    //         cast_msg->payload_utf8,
-    //         cast_msg->destination_id ? cast_msg->destination_id : "");
+    print_log("%s %s -> %s\n\r",
+            cast_msg->source_id ? cast_msg->source_id : "",
+            cast_msg->payload_utf8,
+            cast_msg->destination_id ? cast_msg->destination_id : "");
     payload = cJSON_Parse(cast_msg->payload_utf8);
     if (payload == NULL)
     {
         const char *error_ptr = cJSON_GetErrorPtr();
         if (error_ptr != NULL)
         {
-            printf("Error before: %s\n", error_ptr);
+            fprintf(stderr, "Error before: %s\n", error_ptr);
         }
         goto done;
     }
@@ -331,19 +333,19 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
     }
     cast_msg.protocol_version = API__CAST_MESSAGE__PROTOCOL_VERSION__CASTV2_1_0;
     cast_msg.payload_type = API__CAST_MESSAGE__PAYLOAD_TYPE__STRING;
-    printf("%s -> %s %s\n\r", cast_msg.source_id, cast_msg.destination_id, cast_msg.payload_utf8);
+    print_log("%s -> %s %s\n\r", cast_msg.source_id, cast_msg.destination_id, cast_msg.payload_utf8);
     size_t size = api__cast_message__get_packed_size(&cast_msg);
    
     (*msgItem) = (struct MessageItem*)calloc(1, sizeof(struct MessageItem));
     if ((*msgItem) == NULL) {
-        printf("calloc error for MessageItem\n\r");
+        fprintf(stderr, "calloc error for MessageItem\n\r");
         goto end;
     }
     (*msgItem)->type = (*msgQueueItem)->type;
     (*msgItem)->requestId = requestId;
     (*msgItem)->msg = malloc(size+4);
     if ((*msgItem)->msg == NULL) {
-        printf("malloc error for MessageItem->msg\n\r");
+        fprintf(stderr, "malloc error for MessageItem->msg\n\r");
         goto end;
     }
     *(uint32_t*)((*msgItem))->msg = htonl(size);
@@ -371,7 +373,7 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
     if (*item == NULL) {
         (*item) = (struct MessageQueueItem*)calloc(1, sizeof(struct MessageQueueItem));
         if ((*item) == NULL) {
-            printf("calloc error for MessageQueueItem\n\r");
+            fprintf(stderr, "calloc error for MessageQueueItem\n\r");
             return;
         }
         (*item)->type = msgType;
@@ -386,7 +388,7 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
         }
         tmp->next = (struct MessageQueueItem*)calloc(1, sizeof(struct MessageQueueItem));
         if (tmp->next == NULL) {
-            printf("calloc error for MessageQueueItem->next\n\r");
+            fprintf(stderr, "calloc error for MessageQueueItem->next\n\r");
             return;
         }
         tmp->next->type = msgType;
@@ -395,6 +397,6 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
             tmp->next->data = data;
         tmp->next->next = NULL;
     }
-    printf("Queued message of type %d\n\r", msgType);
+    print_log("Queued message of type %d\n\r", msgType);
 }
 

@@ -15,6 +15,7 @@
 
 #include "xml/xml.h"
 
+#include "cli.h"
 #include "ssdp.h"
 
 #define SSDP_PORT 1900
@@ -37,7 +38,7 @@
     "\r\n"
 
 #define MAX_SERVICE 2
-#define MAX_BUFF_SZ 4096
+#define MAX_BUFF_SZ 8192
 
 struct Service {
     char type[NAME_MAX];
@@ -56,8 +57,6 @@ struct Device {
 };
 
 static struct Device *device;
-static unsigned char receivebuffer[MAX_BUFF_SZ];
-static size_t bf_s = 0;
 
 static char *parse_service_location(char *buf, ssize_t buflen);
 static void parse_service_data_xml(unsigned char *xml, size_t len);
@@ -65,38 +64,40 @@ static void parse_service_list(struct xml_node *node, struct Device *dev);
 static inline void copy_content(char *dst, size_t len,
     struct xml_node *node);
 static struct Device *add_device();
-static struct Service *add_service(struct Device *dev);
+static struct Service *add_service(struct Device **dev);
 
 int
 discover_services(int fd) {
     int service_fd = -1;
     char *location = NULL;
-    char receivebuffer[4096];
-    ssize_t receivebuflen = 4096;
+    static char receivebuffer[MAX_BUFF_SZ];
     struct sockaddr_in local_addr;
     memset(&local_addr, 0, sizeof(local_addr));
 
-    printf("Discover service...\n\r");
+    // print_log("Discover service...\n\r");
 
     getsockname(fd, (struct sockaddr*)&local_addr, (socklen_t[]){sizeof(local_addr)});
 
     ssize_t n = recvfrom(fd, receivebuffer,
-            receivebuflen, 0, (struct sockaddr*)&local_addr,
+            MAX_BUFF_SZ, 0, (struct sockaddr*)&local_addr,
             (socklen_t[]){sizeof(local_addr)});
 
     if (n > 0) {
         receivebuffer[n] = '\0';  // Null-terminate the received data
-        // printf("Discover service received: %s\n\r", receivebuffer);
-        location = parse_service_location(receivebuffer, receivebuflen);
-        // printf("Location: %s\n\r", location);
+        // print_log("Discover service received: %s\n\r", receivebuffer);
+        location = parse_service_location(receivebuffer, MAX_BUFF_SZ);
+        if (location == NULL) {
+            fprintf(stderr, "location error\n\r");
+            goto out;
+        }
+        print_log("Location: %s\n\r", location);
         service_fd = get_service_data(location);
         free(location);
     } else if (n == -1) {
         perror("recvfrom error");
-    } else {
-        printf("No response received.\n");
     }
 
+out:
     return service_fd;
 }
 
@@ -160,20 +161,22 @@ out:
 static char *
 parse_service_location(char *buf, ssize_t buflen)
 {
-    char *line, *location;
+    char *line = NULL;
+    char *location = NULL;
     if ((buf == NULL) || (buflen == 0)) {
         goto out;
     }
 
     line = strtok(buf, "\n");
     while (line != NULL) {
-        if (strncmp("LOCATION: ", line, strlen("LOCATION: ")) == 0) {
+        if ((strncmp("LOCATION: ", line, strlen("LOCATION: ")) == 0) || 
+            (strncmp("Location: ", line, strlen("Location: ")) == 0)) {
             int n = strlen("LOCATION: ");
             char *loc = &line[n];
             int m = MIN(NAME_MAX, strlen(loc) - 1);
             location = malloc(m + 1);
             strncpy(location, loc, m);
-            location[m + 1] = 0;
+            location[m] = 0;
         }
         line = strtok(NULL, "\n");
     }
@@ -195,19 +198,19 @@ get_service_data(char *location)
     char *request = NULL; 
 
     if (location == NULL) {
-        printf("Wrong location\n\r");
+        print_log("Wrong location\n\r");
         goto out;
     }
 
     if (strncmp("http://", location,
             strlen("http://")) != 0) {
-        printf("Not supported location format\n\r");
+        print_log("Not supported location format\n\r");
         goto out;
     }
 
     char *token = strtok(&location[strlen("http://")], "/");
     if (token == NULL) {
-        printf("Not supported location format\n\r");
+        print_log("Not supported location format\n\r");
         goto out;
     }
 
@@ -223,13 +226,13 @@ get_service_data(char *location)
     }
     token = strtok(NULL, "\r");
     if (token == NULL) {
-        printf("Not supported location format\n\r");
+        print_log("Not supported location format\n\r");
         goto out;
     }
     resource = malloc(strlen(token) + 2);
     sprintf(resource, "/%s", token);
 
-    // printf("host: %s port: %s resource: %s\n\r", host, port, resource);
+    // print_log("host: %s port: %s resource: %s\n\r", host, port, resource);
 
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;    /* Allow IPv4 or IPv6 */
@@ -289,11 +292,14 @@ int
 get_service_data_xml(int fd)
 {
     int ret = 0;
-    ssize_t n = recv(fd, receivebuffer + bf_s, sizeof(receivebuffer) - 1, 0);
+    static unsigned char receivebuffer[MAX_BUFF_SZ];
+    static size_t bf_s = 0;
+    ssize_t n = recv(fd, receivebuffer + bf_s,
+        sizeof(receivebuffer) - 1 - bf_s, 0);
 
     if (n > 0) {
         receivebuffer[bf_s + n] = '\0';
-        // printf("Received %lu bytes: \n\r", n);
+        // print_log("Received %lu bytes: \n\r", n);
         ret = 1;
         bf_s += n;
         goto out;
@@ -312,6 +318,7 @@ get_service_data_xml(int fd)
     body += 4;
     size_t body_len = (size_t)(receivebuffer + bf_s - (unsigned char *)body);
     parse_service_data_xml((unsigned char*)body, body_len);
+    bf_s = 0;
     
 out:
     return ret;
@@ -325,9 +332,9 @@ parse_service_data_xml(unsigned char *xml, size_t len)
     struct xml_node *node, *root, *curr, *tmp;
     unsigned char *name;
     struct xml_document *xml_doc = NULL;
-    struct Device *curr_device;
+    struct Device *curr_device = NULL;
 
-    // printf("Parse XML data: %lu\n\r", len);
+    // print_log("Parse XML data: %lu\n\r", len);
 
     if (strncmp("<?xml", (char*)xml, strlen("<?xml")) == 0) {
         char *tmp = strstr((char *)xml, "?>");
@@ -345,13 +352,18 @@ parse_service_data_xml(unsigned char *xml, size_t len)
 
     xml_doc = xml_parse_document(xml, len);
     if (xml_doc == NULL) {
+        print_log("XML parse error: %10s\n\r", xml);
         goto out;
     }
+    // print_log("XML parsed\n\r");
 
     root = xml_document_root(xml_doc);
     if (root == NULL) {
+        print_log("XML root error: %10s\n\r", xml);
         goto out;
     }
+
+    // print_log("XML root\n\r");
 
     curr = root;
 
@@ -367,7 +379,7 @@ parse_service_data_xml(unsigned char *xml, size_t len)
             if (name == NULL) {
                 continue ;
             }
-            // printf("Tag name: %s\n\r", name);
+            // print_log("Tag name: %s\n\r", name);
             if (strcmp("device", (char *)name) == 0) {
                 curr = node;
                 free(name);
@@ -375,7 +387,7 @@ parse_service_data_xml(unsigned char *xml, size_t len)
                 if (curr_device == NULL) {
                     goto out;
                 }
-                // printf("Add new device\n\r");
+                // print_log("Add new device\n\r");
                 break;
             }
             
@@ -404,20 +416,20 @@ out:
     if (xml_doc != NULL) {
         xml_document_free(xml_doc, false);
     }
-    if (device != NULL) {
-        printf("Add device: %s %s\n\r", device->name, device->presentationURL);
-        struct Service *service = device->service;
-        while (service != NULL) {
-            printf(" Service: \n\r");
-            printf("\t%s\n\r", service->type);
-            printf("\t%s\n\r", service->id);
-            printf("\t%s\n\r", service->url);
-            printf("\t%s\n\r", service->ctrlUrl);
-            printf("\t%s\n\r", service->eventSubUrl);
-            service = service->next;
-        }
+    if (curr_device != NULL) {
+        print_log("Add device: %s %s\n\r", curr_device->name, curr_device->presentationURL);
+        // struct Service *service = device->service;
+        // while (service != NULL) {
+        //     print_log(" Service: \n\r");
+        //     print_log("\t%s\n\r", service->type);
+        //     print_log("\t%s\n\r", service->id);
+        //     print_log("\t%s\n\r", service->url);
+        //     print_log("\t%s\n\r", service->ctrlUrl);
+        //     print_log("\t%s\n\r", service->eventSubUrl);
+        //     service = service->next;
+        // }
     }
-    // printf("Complete service data XML\n\r");
+    // print_log("Complete service data XML\n\r");
     return;
 }
 
@@ -448,7 +460,7 @@ parse_service_list(struct xml_node *node, struct Device *dev)
             continue;
         }
         free(name);
-        curr_service = add_service(dev);
+        curr_service = add_service(&dev);
         if (curr_service == NULL) {
             continue;
         }
@@ -491,67 +503,62 @@ copy_content(char *dst, size_t len, struct xml_node *node)
 }
 
 static struct Service *
-add_service(struct Device *dev)
+add_service(struct Device **dev)
 {
-    struct Service *curr = NULL;
-    struct Service *tmp = NULL;
-    if (dev == NULL) {
+    if (*dev == NULL) {
         goto out;
     }
-    curr = dev->service;
-    while (curr != NULL) {
-        curr = curr->next;
+    struct Service **curr = &(*dev)->service;
+    while ((*curr) != NULL) {
+        curr = &(*curr)->next;
     }
-    curr = malloc(sizeof(struct Service));
-    if (curr == NULL) {
+    *curr = malloc(sizeof(struct Service));
+    if (*curr == NULL) {
         goto out;
     }
-    if (dev->service == NULL) {
-        dev->service = curr;
-        goto out;
-    }
-    tmp = dev->service;
-    while (tmp->next != NULL) {
-        tmp = tmp->next;
-    }
-    tmp->next = curr;
+    (*curr)->next = NULL;
 
 out:
-    return curr;
+    return (*curr);
 }
 
 struct Device *
 add_device()
 {
-    struct Device *curr = (device == NULL) ? device :
-            device->next;
-    curr = malloc(sizeof(struct Device));
-    if (curr == NULL) {
+    // print_log("Add new device\n\r");
+    struct Device **curr = &device;
+    while ((*curr) != NULL) {
+        curr = &(*curr)->next;
+    }
+    *curr = malloc(sizeof(struct Device));
+    if (*curr == NULL) {
         fprintf(stderr, "memory error: device\n\r");
         goto out;
     }
-    device = curr;
+    (*curr)->next = NULL;
+    (*curr)->service = NULL;
 
 out:
-    return curr;
+    // print_log("Added new device %p\n\r", (*curr));
+    return *curr;
 }
 
 void
 deinit_device()
 {
-    struct Device *curr = device;
-    struct Device *tmp;
+    struct Device *curr_device = device;
+    struct Device *tmp_device;
     struct Service *curr_service;
     struct Service *tmp_service;
-    while (curr != NULL) {
-        curr_service = curr->service;
+    while (curr_device != NULL) {
+        curr_service = curr_device->service;
         while (curr_service != NULL) {
             tmp_service = curr_service->next;
-            free(curr_service); 
+            free(curr_service);
             curr_service = tmp_service;
         }
-        tmp = curr->next;
-        free(curr);
-        curr = tmp;
+        tmp_device = curr_device->next;
+        free(curr_device);
+        curr_device = tmp_device;
     }
 }

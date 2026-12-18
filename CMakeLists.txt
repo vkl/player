@@ -11,6 +11,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(ASAN_FLAGS "-fsanitize=address -g -Wall")
 
 find_package(OpenSSL REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(AVAHI_CLIENT REQUIRED IMPORTED_TARGET avahi-client)
 #option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
 #add_subdirectory(lib)
 
@@ -25,9 +27,10 @@ add_executable(player
     "${CMAKE_CURRENT_SOURCE_DIR}/cli.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/cast_control.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/media.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/avahi.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/ssdp.c")
 
-target_link_libraries(player OpenSSL::SSL OpenSSL::Crypto)
+target_link_libraries(player OpenSSL::SSL OpenSSL::Crypto PkgConfig::AVAHI_CLIENT)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(player PRIVATE -Wunused-variable -Wunused-function)
 endif()
