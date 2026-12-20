@@ -12,40 +12,54 @@
 #include <unistd.h>
 
 #include "cli.h"
+#include "avahi.h"
+#include "ssdp.h"
+
+#define HELP "Select DLNA: d, Conn dev: c, Disconn dev: x, Play/Pause: p " \
+    "Status: m, Quit:q"
+
+#define KEY_UP   0x41
+#define KEY_DOWN 0x42
+#define KEY_ESC  0x1B
 
 extern int efd;
+
+struct Info {
+    const struct ChromecastDevice *chromecast_device;
+    const struct Device *dlna_device;
+    int n_chdev;
+    int n_dldev;
+    int sel_chdev;
+};
 
 static int height;
 static int log_height;
 static int log_row;
 static int width;
 static char **log_buffer;
+static struct Info info;
 
 static int add_log(const char *format, va_list args);
+static void print_help();
+static void select_chromedevice();
+static void clear_interactive();
+static void update_status(const char *status);
 
 void
 print_log(const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    if (add_log(format, args) < 0) {
+    int pos = add_log(format, args);
+    if (pos < 0) {
         va_end(args);
         return;
     }
     for (int i = 0; i < log_height; i++) {
-        printf("\e[%d;1H%s",
-            log_row + i, log_buffer[i]);
+        printf("\e[%d;1H\e[2K%s", log_row + i,
+            log_buffer[pos]);
+        pos = (pos - 1) < 0 ? (log_height - 1) : (pos - 1);
     }
-    va_end(args);
-}
-
-void
-print_status(const char *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    printf("\e[2;1H");
-    vprintf(format, args);
     fflush(stdout);
     va_end(args);
 }
@@ -57,17 +71,14 @@ add_log(const char *format, va_list args)
     time_t now = time(NULL);
     struct tm local_time;
     if (now == (time_t)-1 || localtime_r(&now, &local_time) == NULL) {
-        fprintf(stderr, "Failed to get local time for log entry\n");
         return -1;
     }
     if (width <= 1) {
-        fprintf(stderr, "Cannot format log entry: terminal width is too small\n");
         return -1;
     }
     size_t prefix_length = strftime(log_buffer[idx], (size_t)width,
         "[%Y-%m-%d %H:%M:%S] ", &local_time);
     if (prefix_length == 0) {
-        fprintf(stderr, "Failed to format timestamp for log entry\n");
         return -1;
     }
     vsnprintf(log_buffer[idx] + prefix_length,
@@ -86,7 +97,12 @@ interactive(void *arg)
     struct termios new_termios_p;
     struct winsize ws;
     char key;
-    bool wait_n = false;
+
+    info.n_chdev = 0;
+    info.n_dldev = 0;
+    info.sel_chdev = -1;
+    info.chromecast_device = NULL;
+    info.dlna_device = NULL;
 
     tcgetattr(STDIN_FILENO, &old_termios_p);
     new_termios_p = old_termios_p;
@@ -97,7 +113,7 @@ interactive(void *arg)
     fflush(stdout);
 
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-        perror("ioctl");
+        error("ioctl\n\r");
         goto done;
     }
 
@@ -107,16 +123,18 @@ interactive(void *arg)
     log_row = (height < 4) ? 0 : (height - log_height);
     log_buffer = malloc(log_height * sizeof(char *));
     if (log_buffer == NULL) {
-        fprintf(stderr, "memory error\n\r");
+        error("memory error\n\r");
         goto done;
     }
     for (i = 0; i < log_height; i++) {
-        log_buffer[i] = malloc(width);
+        log_buffer[i] = calloc(width, sizeof(char));
         if (log_buffer[i] == NULL) {
-            fprintf(stderr, "memory error\n\r");
+            error("memory error\n\r");
             goto done;
         }
     }
+
+    print_help();
 
     for (;;) {
         if (read (0, &key, 1) != 1)
@@ -124,32 +142,10 @@ interactive(void *arg)
             fprintf (stderr, "read() failed\n");
             goto done;
         }
-        if ((wait_n) && (key >= '0') && (key <= '9')) {
-            switch (key) {
-                case '0':
-                case '1':
-                case '2':
-                case '3':
-                case '4':
-                case '5':
-                case '6':
-                case '7':
-                case '8':
-                case '9':
-                    printf("%c\n\r", key);
-                    wait_n = false;
-                    goto signal;
-                default:
-                    break;
-            }
-            continue;
-        }
         switch (key) {
             /* connect */
             case 'c':
-                printf("select chromecast: ");
-                fflush(stdout);
-                wait_n = true;
+                select_chromedevice();
                 continue;
             /* quit */
             case 'q':
@@ -177,3 +173,100 @@ done:
     return NULL;
 }
 
+static void
+print_help()
+{
+    printf("\e[H");
+    printf("\e[1;1H\e[7m%-*.*s\e[0m", width, width, HELP);
+    fflush(stdout);
+}
+
+static void
+select_chromedevice()
+{
+    const struct ChromecastDevice *dev = get_chromecast_device();
+    char key[3] = {0};
+    int n = 0;
+    int s = 0;
+    uint64_t signal;
+    while (dev) {
+        assert(n >= 0);
+        printf("\e[%d;3H\e[2K%s", n + 3, dev->name);
+        fflush(stdout);
+        dev = dev->next;
+        n++;
+    }
+
+    if (n == 0) {
+        return;
+    }
+
+    printf("\033[3;1H\u25B6");
+    fflush(stdout);
+
+    for (;;) {
+        if (read (0, &key, 3) < 1) {
+            error("read() failed\n\r");
+            continue;
+        }
+        if ((key[0] == '\n') || (key[0] == '\r')) {
+            info.sel_chdev = s;
+            clear_interactive();
+            // update_status("Connecting...");
+            signal = (uint64_t)((0xFFFF << 8) | (s & 0xF));
+            info("Connecting to device [%6X]\n\r", signal);
+            write(efd, &signal, sizeof(signal));
+            break;
+        } else if (key[2] == KEY_UP) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s - 1) < 0 ? 0 : (s - 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[2] == KEY_DOWN) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s + 1) >= n ? s : (s + 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[0] == KEY_ESC) {
+            clear_interactive();
+            break;
+        } else {
+            info("%x %x %x\n\r", key[0], key[1], key[2]);
+        }
+        key[2] = '\0';
+    }
+}
+
+void
+print_device_cb()
+{
+    info.n_chdev++;
+    update_status("");
+}
+
+void
+print_dlna_cb()
+{
+    info.n_dldev++;
+    update_status("");
+}
+
+static void
+update_status(const char *status)
+{
+    if (status == NULL) {
+        return;
+    }
+    printf("\e[2;1HChromecast devices: [%d] DLNA devices: [%d] %s",
+        info.n_chdev, info.n_dldev, status);
+    fflush(stdout);
+}
+
+static void
+clear_interactive()
+{
+    for (int y = 3; y < (height - log_height); y++) {
+        printf("\e[%d;1H\e[2K", y);
+    }
+    fflush(stdout);
+}

@@ -1,8 +1,21 @@
 #ifndef _CLI_H
 #define _CLI_H
 
+typedef void (*event_cb) ();
+
+#define info(...) \
+    print_log("INFO: " __VA_ARGS__)
+
+#define debug(...) \
+    print_log("DEBUG: " __VA_ARGS__)
+
+#define error(...) \
+    print_log("ERROR: " __VA_ARGS__)
+
 void *interactive(void *arg);
 void print_log(const char *format, ...);
+void print_device_cb();
+void print_dlna_cb();
 
 #endif
 

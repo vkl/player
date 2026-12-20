@@ -21,24 +21,24 @@ processData(struct MessageQueueItem **msgQueueItem,
     Api__CastMessage *cast_msg = NULL;
     cJSON *payload = NULL;
     if (buf == NULL || cs == NULL || buflen < 4) {
-        fprintf(stderr, "Ignoring incomplete Cast frame\n");
+        error("Ignoring incomplete Cast frame\n");
         return retval;
     }
 
     uint32_t len = ((uint32_t)buf[0] << 24) | ((uint32_t)buf[1] << 16) |
             ((uint32_t)buf[2] << 8) | (uint32_t)buf[3];
     if ((size_t)len != buflen - 4) {
-        fprintf(stderr, "Ignoring Cast frame with invalid length\n");
+        error("Ignoring Cast frame with invalid length\n");
         return retval;
     }
 
     cast_msg = api__cast_message__unpack(NULL, len, &buf[4]);
     if (cast_msg == NULL || cast_msg->payload_utf8 == NULL) {
-        fprintf(stderr, "Ignoring invalid Cast protobuf message\n");
+        error("Ignoring invalid Cast protobuf message\n");
         goto done;
     }
 
-    print_log("%s %s -> %s\n\r",
+    info("%s %s -> %s\n\r",
             cast_msg->source_id ? cast_msg->source_id : "",
             cast_msg->payload_utf8,
             cast_msg->destination_id ? cast_msg->destination_id : "");
@@ -48,18 +48,18 @@ processData(struct MessageQueueItem **msgQueueItem,
         const char *error_ptr = cJSON_GetErrorPtr();
         if (error_ptr != NULL)
         {
-            fprintf(stderr, "Error before: %s\n", error_ptr);
+            error("Error before: %s\n", error_ptr);
         }
         goto done;
     }
     if (!cJSON_IsObject(payload)) {
-        fprintf(stderr, "Ignoring Cast payload that is not a JSON object\n");
+        error("Ignoring Cast payload that is not a JSON object\n");
         goto done;
     }
 
     const cJSON *type = cJSON_GetObjectItemCaseSensitive(payload, "type");
     if (!cJSON_IsString(type)) {
-        fprintf(stderr, "Ignoring Cast payload without a string type\n");
+        error("Ignoring Cast payload without a string type\n");
         goto done;
     }
     const cJSON *requestId = cJSON_GetObjectItemCaseSensitive(payload, "requestId");
@@ -76,7 +76,7 @@ processData(struct MessageQueueItem **msgQueueItem,
         const cJSON *volumeLevel = cJSON_GetObjectItemCaseSensitive(volume, "level");
         if (!cJSON_IsObject(status) || !cJSON_IsObject(volume) ||
                 !cJSON_IsNumber(volumeLevel)) {
-            fprintf(stderr, "Ignoring invalid RECEIVER_STATUS payload\n");
+            error("Ignoring invalid RECEIVER_STATUS payload\n");
             goto done;
         }
         cs->mediaStatus.volume.level = (float)volumeLevel->valuedouble;
@@ -88,7 +88,7 @@ processData(struct MessageQueueItem **msgQueueItem,
         if (cJSON_IsString(sessionId)) {
             size_t sessionIdLen = strlen(sessionId->valuestring);
             if (sessionIdLen >= sizeof(cs->receiverId)) {
-                fprintf(stderr, "Ignoring oversized Cast session ID\n");
+                error("Ignoring oversized Cast session ID\n");
             } else {
                 memcpy(cs->receiverId, sessionId->valuestring, sessionIdLen + 1);
             }
@@ -96,7 +96,7 @@ processData(struct MessageQueueItem **msgQueueItem,
     } else if (strcmp(type->valuestring, "MEDIA_STATUS") == 0) {
         const cJSON *status = cJSON_GetObjectItemCaseSensitive(payload, "status");
         if (!cJSON_IsArray(status)) {
-            fprintf(stderr, "Ignoring invalid MEDIA_STATUS payload\n");
+            error("Ignoring invalid MEDIA_STATUS payload\n");
             goto done;
         }
         const cJSON *stat = cJSON_GetArrayItem(status, 0);
@@ -109,7 +109,7 @@ processData(struct MessageQueueItem **msgQueueItem,
         const cJSON *mediaSessionId = cJSON_GetObjectItemCaseSensitive(stat, "mediaSessionId");
         if (!cJSON_IsObject(stat) || !cJSON_IsString(playerState) ||
                 !cJSON_IsNumber(mediaSessionId)) {
-            fprintf(stderr, "Ignoring invalid MEDIA_STATUS entry\n");
+            error("Ignoring invalid MEDIA_STATUS entry\n");
             goto done;
         }
 
@@ -211,7 +211,7 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
                 (*msgQueueItem)->data->size == 0 ||
                 (*msgQueueItem)->data->items == NULL ||
                 (*msgQueueItem)->data->items[0] == NULL) {
-            fprintf(stderr, "Discarding LOAD with no media item\n");
+            error("Discarding LOAD with no media item\n");
             goto discard;
         }
         cast_msg.namespace_ = MEDIA_NS;
@@ -225,14 +225,14 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
         if ((*msgQueueItem)->data == NULL ||
                 (*msgQueueItem)->data->size < 2 ||
                 (*msgQueueItem)->data->items == NULL) {
-            fprintf(stderr, "Discarding QUEUE_INSERT with fewer than two media items\n");
+            error("Discarding QUEUE_INSERT with fewer than two media items\n");
             goto discard;
         }
         cast_msg.namespace_ = MEDIA_NS;
         char *mediaItem = NULL;
         for (int i = 1; i < (*msgQueueItem)->data->size; i++) {
             if ((*msgQueueItem)->data->items[i] == NULL) {
-                fprintf(stderr, "Discarding QUEUE_INSERT with a missing media item\n");
+                error("Discarding QUEUE_INSERT with a missing media item\n");
                 free(mediaItem);
                 goto discard;
             }
@@ -240,7 +240,7 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
             if (mediaItem == NULL) {
                 mediaItem = malloc(n+1);
                 if (mediaItem == NULL) {
-                    fprintf(stderr, "Failed to allocate queue media item\n");
+                    error("Failed to allocate queue media item\n");
                     goto discard;
                 }
                 snprintf(mediaItem, n+1, MEDIA_ITEM,
@@ -250,7 +250,7 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
                 char *tmp = malloc(mediaItemLen + n + 2);
                 char *newItem = malloc(n+1);
                 if (tmp == NULL || newItem == NULL) {
-                    fprintf(stderr, "Failed to allocate queue media items\n");
+                    error("Failed to allocate queue media items\n");
                     free(tmp);
                     free(newItem);
                     free(mediaItem);
@@ -333,19 +333,19 @@ sendMessage(struct MessageQueueItem **msgQueueItem, struct MessageItem **msgItem
     }
     cast_msg.protocol_version = API__CAST_MESSAGE__PROTOCOL_VERSION__CASTV2_1_0;
     cast_msg.payload_type = API__CAST_MESSAGE__PAYLOAD_TYPE__STRING;
-    print_log("%s -> %s %s\n\r", cast_msg.source_id, cast_msg.destination_id, cast_msg.payload_utf8);
+    info("%s -> %s %s\n\r", cast_msg.source_id, cast_msg.destination_id, cast_msg.payload_utf8);
     size_t size = api__cast_message__get_packed_size(&cast_msg);
    
     (*msgItem) = (struct MessageItem*)calloc(1, sizeof(struct MessageItem));
     if ((*msgItem) == NULL) {
-        fprintf(stderr, "calloc error for MessageItem\n\r");
+        error("calloc error for MessageItem\n\r");
         goto end;
     }
     (*msgItem)->type = (*msgQueueItem)->type;
     (*msgItem)->requestId = requestId;
     (*msgItem)->msg = malloc(size+4);
     if ((*msgItem)->msg == NULL) {
-        fprintf(stderr, "malloc error for MessageItem->msg\n\r");
+        error("malloc error for MessageItem->msg\n\r");
         goto end;
     }
     *(uint32_t*)((*msgItem))->msg = htonl(size);
@@ -373,7 +373,7 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
     if (*item == NULL) {
         (*item) = (struct MessageQueueItem*)calloc(1, sizeof(struct MessageQueueItem));
         if ((*item) == NULL) {
-            fprintf(stderr, "calloc error for MessageQueueItem\n\r");
+            error("calloc error for MessageQueueItem\n\r");
             return;
         }
         (*item)->type = msgType;
@@ -388,7 +388,7 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
         }
         tmp->next = (struct MessageQueueItem*)calloc(1, sizeof(struct MessageQueueItem));
         if (tmp->next == NULL) {
-            fprintf(stderr, "calloc error for MessageQueueItem->next\n\r");
+            error("calloc error for MessageQueueItem->next\n\r");
             return;
         }
         tmp->next->type = msgType;
@@ -397,6 +397,6 @@ queueMessage(struct MessageQueueItem **item, enum CastMessageType msgType,
             tmp->next->data = data;
         tmp->next->next = NULL;
     }
-    print_log("Queued message of type %d\n\r", msgType);
+    info("Queued message of type %d\n\r", msgType);
 }
 

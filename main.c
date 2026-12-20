@@ -24,32 +24,10 @@
 
 int efd;
 
-static void
-usage()
-{
-    fprintf(stderr, "Usage: player <hostname> <port> --data <url>\n");
-    fprintf(stderr, "  <hostname> - The hostname or IP address of the Cast device\n");
-    fprintf(stderr, "  <port>     - The port number of the Cast device\n");
-    fprintf(stderr, "  --data     - The URL of the media to play\n");
-}
-
 int
 main(int argc, char *argv[])
 {
-    // if (argc != 5) {
-    //     usage();
-    //     return EXIT_FAILURE;
-    // }
-
-    // const char *hostname = NULL; //argv[1];
-    // const char *port = NULL; //argv[2];
     const struct ChromecastDevice *current_device = NULL;
-
-    // if (strcmp(argv[3], "--data") != 0) {
-        // usage();
-        // return EXIT_FAILURE;
-    // }
-    // const char *data_url = argv[4];
 
     BIO *bio = NULL;
     SSL *ssl = NULL;
@@ -74,63 +52,12 @@ main(int argc, char *argv[])
     size_t mediacount = 0;
     struct timespec connectStart;
 
-    // init_media(data_url, &data, &mediacount);
-    // if (data == NULL) {
-    //     fprintf(stderr, "Failed to initialize media data\n\r");
-    //     goto end;
-    // }
-
     pthread_create(&interactive_id, NULL, interactive, NULL);
 
-
-    // sleep(1);
-
-    // print_log("this is the 1st log\n\r");
-    // sleep(1);
-    // print_log("this is the 2st log\n\r");
-    // sleep(1);
-    // print_log("this is the 3st log\n\r");
-    // sleep(1);
-    // print_log("this is the 4st log\n\r");
-    // sleep(1);
-    // print_log("this is the 5st log\n\r");
-    // sleep(1);
-    // print_log("this is the 6st log\n\r");
-    // sleep(1);
-    // print_log("this is the 7st log\n\r");
-    // sleep(1);
-    // print_log("this is the 8st log\n\r");
-    // sleep(1);
-    // print_log("this is the 9st log\n\r");
-    // sleep(1);
-    // print_log("this is the 10st log\n\r");
-    // sleep(1);
-    // print_log("this is the 11st log\n\r");
-    // sleep(1);
-    // print_log("this is the 12st log\n\r");
-    // sleep(1);
-    // print_log("this is the 13st log\n\r");
-    // sleep(1);
-    // print_log("this is the 14st log\n\r");
-    // sleep(1);
-    // print_log("this is the 15st log\n\r");
-    // sleep(1);
-    // print_log("this is the 16st log\n\r");
-    // sleep(1);
-    // print_log("this is the 17st log\n\r");
-    // sleep(1);
-    // print_log("this is the 18st log\n\r");
-    // sleep(1);
-    // print_log("this is the 19st log\n\r");
-    // sleep(1);
-    // print_log("this is the 20st log\n\r");
-    // sleep(1);
-
-    // goto end;
     bio = NULL; // create_socket_bio(hostname, port, AF_INET);
     sock = -1; // bio == NULL ? -1 : BIO_get_fd(bio, NULL);
     clock_gettime(CLOCK_MONOTONIC, &connectStart);
-    ssdp_sock = start_discover_services();
+    ssdp_sock = start_discover_services(print_dlna_cb);
     fds[0].fd = sock;
     fds[0].events = bio == NULL ? 0 : POLLIN | POLLOUT;
     fds[1].fd = efd;
@@ -155,14 +82,14 @@ main(int argc, char *argv[])
     enum CastMessageType lastType = NONE;
     struct timespec waitStart;
 
-    init_avahi_client();
+    init_avahi_client(print_device_cb);
 
     for (;;) {
         bool receivedWaitForType = false;
 
         int pollResult = poll(fds, 4, 500);
         if (pollResult == -1) {
-            fprintf(stderr, "poll error\n\r");
+            error("poll error\n\r");
             goto end;
         }
 
@@ -170,21 +97,21 @@ main(int argc, char *argv[])
 
         if ((ssl == NULL) && (bio != NULL) && (current_device != NULL) &&
                 (fds[0].revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) {
-            print_log("Socket ready for writing...\n\r");
-            print_log("SSL is not connected yet. Attempting to create SSL connection...\n\r");
+            info("Socket ready for writing...\n\r");
+            info("SSL is not connected yet. Attempting to create SSL connection...\n\r");
             ssl = create_ssl_connection(&bio, current_device->address);
             if (ssl == NULL) {
-                fprintf(stderr, "Failed to create SSL connection\n\r");
+                error("Failed to create SSL connection\n\r");
                 fds[0].fd = -1;
                 fds[0].events = 0;
                 clock_gettime(CLOCK_MONOTONIC, &connectStart);
             } else {
-                print_log("SSL connection established successfully\n\r");
+                info("SSL connection established successfully\n\r");
                 fds[0].events = POLLIN;
-                queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
-                queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
-                queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
-                queueMessage(&msgQueueItem, GET_MEDIA_STATUS, NULL, NONE);
+                // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                // queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
+                // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
+                // queueMessage(&msgQueueItem, GET_MEDIA_STATUS, NULL, NONE);
             }
         }
 
@@ -194,7 +121,7 @@ main(int argc, char *argv[])
             }
 
             if (readbytes > MAX_CAST_BUFFER_SIZE - rxlen) {
-                fprintf(stderr, "Cast receive buffer exceeded its limit\n\r");
+                error("Cast receive buffer exceeded its limit\n\r");
                 goto end;
             }
 
@@ -210,7 +137,7 @@ main(int argc, char *argv[])
                 }
                 uint8_t *newbuf = realloc(rxbuf, newcap);
                 if (newbuf == NULL) {
-                    fprintf(stderr, "Failed to reallocate Cast receive buffer\n\r");
+                    error("Failed to reallocate Cast receive buffer\n\r");
                     goto end;
                 }
                 rxbuf = newbuf;
@@ -224,7 +151,7 @@ main(int argc, char *argv[])
                         ((uint32_t)rxbuf[1] << 16) |
                         ((uint32_t)rxbuf[2] << 8) | (uint32_t)rxbuf[3];
                 if (frameLen > MAX_CAST_FRAME_SIZE) {
-                    fprintf(stderr, "Cast frame exceeds the maximum size\n\r");
+                    error("Cast frame exceeds the maximum size\n\r");
                     goto end;
                 }
                 size_t frameSize = (size_t)frameLen + 4;
@@ -250,7 +177,7 @@ main(int argc, char *argv[])
                         ((end.tv_sec - waitStart.tv_sec) * 1000) +
                         ((end.tv_nsec - waitStart.tv_nsec) / 1e6);
                 if (waitElapsed >= WAIT_FOR_TYPE_TIMEOUT_MS) {
-                    fprintf(stderr, "Timed out waiting for %s; continuing queued commands\n\r",
+                    error("Timed out waiting for %s; continuing queued commands\n\r",
                             TYPE_TO_STR(waitForType));
                     waitForType = NONE;
                 }
@@ -326,36 +253,18 @@ main(int argc, char *argv[])
                     queueMessage(&msgQueueItem, SET_VOLUME, NULL, NONE);
                     break;
                 default:
-                    if (signal >= '0' && signal <= '9') {
-                        current_device = get_chromecast_device((char)signal - '0');
+                    if ((signal >> 8) & 0xFFFF) {
+                        current_device = get_chromecast_device_by_id((int)(signal & 0xF));
                         if (current_device == NULL) {
-                            print_log("no such chromecast device [%c]\n\r", (unsigned char)signal);
-                        } else {
-                            print_log("select chromcast device: %s\n\r", current_device->address);
+                            break;
+                        }
+                        if (ssl != NULL) {
+                            queueMessage(&msgQueueItem, CLOSE, NULL, NONE);
+                            deinit_ssl_connection(ssl);
+                            ssl = NULL;
+                            BIO_free(bio);
                         }
                     }
-                    // if (signal >= '0' && signal <= '9') {
-                    //     if (data == NULL) {
-                    //         fprintf(stderr, "Media data is not initialized\n\r");
-                    //         break;
-                    //     }
-                    //     size_t index = (size_t)((char)signal - '0');
-                    //     if (index >= mediacount) {
-                    //         fprintf(stderr,
-                    //                 "Invalid media index: %c\n\r", (char)signal);
-                    //         break;
-                    //     }
-                    //     struct MessageData *selectedData = &data[index];
-                    //     queueMessage(&msgQueueItem, LOAD,
-                    //             selectedData,
-                    //             (selectedData->size > 1) ? MEDIA_STATUS : NONE);
-                    //     if (selectedData->size > 1) {
-                    //         printf("Queueing additional media items for index: %c\n\r", (char)signal);
-                    //         queueMessage(&msgQueueItem,
-                    //                 QUEUE_INSERT,
-                    //                 selectedData, NONE);
-                    //     }
-                    // }
                     break;
             }
         }
@@ -413,13 +322,13 @@ main(int argc, char *argv[])
     }
 
     if (SSL_get_error(ssl, 0) != SSL_ERROR_ZERO_RETURN) {
-        fprintf(stderr, "Failed reading remaining data\n\r");
+        error("Failed reading remaining data\n\r");
         goto end;
     }
 
     ret = SSL_shutdown(ssl);
     if (ret < 1) {
-        fprintf(stderr, "Error shutting down\n\r");
+        error("Error shutting down\n\r");
         goto end;
     }
 

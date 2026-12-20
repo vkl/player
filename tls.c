@@ -4,6 +4,7 @@
 #include <openssl/ssl.h>
 #include <unistd.h>
 
+#include "cli.h"
 #include "tls.h"
 
 static int print_err(const char *str, size_t len, void *u);
@@ -17,31 +18,31 @@ create_ssl_connection(BIO **bio, const char *hostname)
     int ret;
 
     if (bio == NULL || *bio == NULL) {
-        fprintf(stderr, "Cannot create SSL connection without a BIO\n\r");
+        error("Cannot create SSL connection without a BIO\n\r");
         return NULL;
     }
 
     ctx = SSL_CTX_new(TLS_client_method());
     if (ctx == NULL) {
-        fprintf(stderr, "Failed to create the SSL_CTX\n\r");
+        error("Failed to create the SSL_CTX\n\r");
         goto err;
     }
 
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
 
     if (!SSL_CTX_set_default_verify_paths(ctx)) {
-        fprintf(stderr, "Failed to set the default trusted certificate store\n\r");
+        error("Failed to set the default trusted certificate store\n\r");
         goto err;
     }
 
     if (!SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION)) {
-        fprintf(stderr, "Failed to set the minimum TLS protocol version\n\r");
+        error("Failed to set the minimum TLS protocol version\n\r");
         goto err;
     }
 
     ssl = SSL_new(ctx);
     if (ssl == NULL) {
-        fprintf(stderr, "Failed to create the SSL object\n\r");
+        error("Failed to create the SSL object\n\r");
         goto err;
     }
 
@@ -49,12 +50,12 @@ create_ssl_connection(BIO **bio, const char *hostname)
     *bio = NULL;
 
     if (!SSL_set_tlsext_host_name(ssl, hostname)) {
-        fprintf(stderr, "Failed to set the SNI hostname\n\r");
+        error("Failed to set the SNI hostname\n\r");
         goto err;
     }
 
     if (!SSL_set1_host(ssl, hostname)) {
-        fprintf(stderr, "Failed to set the certificate verification hostname\n\r");
+        error("Failed to set the certificate verification hostname\n\r");
         goto err;
     }
 
@@ -62,7 +63,7 @@ create_ssl_connection(BIO **bio, const char *hostname)
         if (handle_io_failure(ssl, ret) == 1) {
             continue; /* Retry */
         }
-        printf("Failed to connect to server\n\r");
+        error("Failed to connect to server\n\r");
         goto err; /* Cannot retry: error */
     }
 
@@ -99,9 +100,7 @@ BIO *
 create_socket_bio(const char *hostname, const char *port, int family)
 {
     BIO *bio = NULL;
-    int sock = -1;
     BIO_ADDRINFO *res;
-    const BIO_ADDRINFO *ai = NULL;
     int ret;
     char host_port[strlen(hostname) + strlen(port) + 2];
     sprintf(host_port, "%s:%s", hostname, port);
@@ -113,7 +112,7 @@ create_socket_bio(const char *hostname, const char *port, int family)
                 BIO_LOOKUP_CLIENT, family,
                 SOCK_STREAM, 0,
                        &res)) {
-        fprintf(stderr, "BIO_lookup_ex failed\n\r");
+        error("BIO_lookup_ex failed\n\r");
         ret = -1;
         goto out;
     }
@@ -121,7 +120,7 @@ create_socket_bio(const char *hostname, const char *port, int family)
 
     bio = BIO_new_connect(host_port);
     if (bio == NULL) {
-        fprintf(stderr, "Failed to create connect BIO\n\r");
+        error("Failed to create connect BIO\n\r");
         goto out;
     }
     BIO_set_nbio(bio, 1);
@@ -131,7 +130,7 @@ create_socket_bio(const char *hostname, const char *port, int family)
         //     continue; /* Retry */
         // }
         if (ret <= 0) {
-            fprintf(stderr, "BIO_do_connect failed\n\r");
+            error("BIO_do_connect failed\n\r");
             goto out;
         }
     }
@@ -283,7 +282,7 @@ handle_io_failure(SSL *ssl, int res)
         * information about it from SSL_get_verify_result().
         */
         if (SSL_get_verify_result(ssl) != X509_V_OK)
-            printf("Verify error: %s\n\r",
+            error("Verify error: %s\n\r",
                 X509_verify_cert_error_string(SSL_get_verify_result(ssl)));
         return -1;
 
@@ -295,6 +294,6 @@ handle_io_failure(SSL *ssl, int res)
 static int
 print_err(const char *msg, size_t sz, void *arg)
 {
-    fprintf(stderr, "\r%s\r", msg);
+    error("\r%s\r", msg);
     return 0;
 }
