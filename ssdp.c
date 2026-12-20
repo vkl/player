@@ -523,8 +523,10 @@ struct Device *
 add_device()
 {
     // info("Add new device\n\r");
+    int id = 0;
     struct Device **curr = &device;
     while ((*curr) != NULL) {
+        id = (*curr)->id + 1;
         curr = &(*curr)->next;
     }
     *curr = malloc(sizeof(struct Device));
@@ -532,6 +534,7 @@ add_device()
         error( "memory error: device\n\r");
         goto out;
     }
+    (*curr)->id = id;
     (*curr)->next = NULL;
     (*curr)->service = NULL;
 
@@ -558,4 +561,17 @@ deinit_device()
         free(curr_device);
         curr_device = tmp_device;
     }
+}
+
+const struct Device *
+get_dlna_device_by_id(int id)
+{
+    struct Device *curr = device;
+    while (curr != NULL) {
+        if (id == (curr->id & 0xF)) {
+            return curr;
+        }
+        curr = curr->next;
+    }
+    return NULL;
 }

@@ -16,6 +16,7 @@ void *interactive(void *arg);
 void print_log(const char *format, ...);
 void print_device_cb();
 void print_dlna_cb();
+void set_connected_chdev(void);
 
 #endif
 

@@ -28,6 +28,7 @@ int
 main(int argc, char *argv[])
 {
     const struct ChromecastDevice *current_device = NULL;
+    const struct Device *current_dlna_device = NULL;
 
     BIO *bio = NULL;
     SSL *ssl = NULL;
@@ -108,6 +109,7 @@ main(int argc, char *argv[])
             } else {
                 info("SSL connection established successfully\n\r");
                 fds[0].events = POLLIN;
+                set_connected_chdev();
                 // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
                 // queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
                 // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
@@ -253,7 +255,7 @@ main(int argc, char *argv[])
                     queueMessage(&msgQueueItem, SET_VOLUME, NULL, NONE);
                     break;
                 default:
-                    if ((signal >> 8) & 0xFFFF) {
+                    if (((signal >> 8) & 0xFFFF) == 0xFFFF) {
                         current_device = get_chromecast_device_by_id((int)(signal & 0xF));
                         if (current_device == NULL) {
                             break;
@@ -264,6 +266,12 @@ main(int argc, char *argv[])
                             ssl = NULL;
                             BIO_free(bio);
                         }
+                    } else if (((signal >> 8) & 0xFFFF) == 0xAAAA) {
+                        current_dlna_device = get_dlna_device_by_id((int)(signal & 0xF));
+                        if (current_dlna_device == NULL) {
+                            break;
+                        }
+                        info("Selected DLNA device: %s\n\r", current_dlna_device->name);
                     }
                     break;
             }

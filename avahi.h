@@ -2,6 +2,7 @@
 #define _AVAHI_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <linux/limits.h>
 
 #include <avahi-client/client.h>

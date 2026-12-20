@@ -30,6 +30,7 @@ struct Info {
     int n_chdev;
     int n_dldev;
     int sel_chdev;
+    int connected_chdev;
 };
 
 static int height;
@@ -41,6 +42,7 @@ static struct Info info;
 
 static int add_log(const char *format, va_list args);
 static void print_help();
+static void select_dlna_device();
 static void select_chromedevice();
 static void clear_interactive();
 static void update_status(const char *status);
@@ -147,6 +149,10 @@ interactive(void *arg)
             case 'c':
                 select_chromedevice();
                 continue;
+            /* connect */
+            case 'd':
+                select_dlna_device();
+                continue;
             /* quit */
             case 'q':
                 goto done;
@@ -179,6 +185,60 @@ print_help()
     printf("\e[H");
     printf("\e[1;1H\e[7m%-*.*s\e[0m", width, width, HELP);
     fflush(stdout);
+}
+
+static void
+select_dlna_device()
+{
+    const struct Device *dev = get_dlna_device();
+    char key[3] = {0};
+    int n = 0;
+    int s = 0;
+    uint64_t signal;
+    while (dev) {
+        assert(n >= 0);
+        printf("\e[%d;3H\e[2K%s", n + 3, dev->name);
+        fflush(stdout);
+        dev = dev->next;
+        n++;
+    }
+
+    if (n == 0) {
+        return;
+    }
+
+    printf("\033[3;1H\u25B6");
+    fflush(stdout);
+
+    for (;;) {
+        if (read (0, &key, 3) < 1) {
+            error("read() failed\n\r");
+            continue;
+        }
+        if ((key[0] == '\n') || (key[0] == '\r')) {
+            clear_interactive();
+            signal = (uint64_t)((0xAAAA << 8) | (s & 0xF));
+            info("Connecting to DLNA device [%6X]\n\r", signal);
+            write(efd, &signal, sizeof(signal));
+            break;
+        } else if (key[2] == KEY_UP) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s - 1) < 0 ? 0 : (s - 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[2] == KEY_DOWN) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s + 1) >= n ? s : (s + 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[0] == KEY_ESC) {
+            clear_interactive();
+            break;
+        } else {
+            info("%x %x %x\n\r", key[0], key[1], key[2]);
+        }
+        key[2] = '\0';
+    }
 }
 
 static void
@@ -249,6 +309,15 @@ print_dlna_cb()
 {
     info.n_dldev++;
     update_status("");
+}
+
+void
+set_connected_chdev(void)
+{
+    info.connected_chdev = info.sel_chdev;
+    const struct ChromecastDevice *dev = 
+        get_chromecast_device_by_id(info.connected_chdev);
+    update_status(dev->name);
 }
 
 static void
