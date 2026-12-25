@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -14,6 +15,7 @@
 #include "cli.h"
 #include "avahi.h"
 #include "ssdp.h"
+#include "soap.h"
 
 #define HELP "Select DLNA: d, Conn dev: c, Disconn dev: x, Play/Pause: p " \
     "Status: m, Quit:q"
@@ -21,6 +23,9 @@
 #define KEY_UP   0x41
 #define KEY_DOWN 0x42
 #define KEY_ESC  0x1B
+
+typedef void* (*get_next) (void *);
+typedef char* (*get_name) (void *);
 
 extern int efd;
 
@@ -34,10 +39,18 @@ static pthread_mutex_t log_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int add_log(const char *format, va_list args);
 static void print_help();
-static void select_dlna_device();
-static void select_chromedevice();
 static void clear_interactive();
 static void update_status(const char *status);
+static void select_items(char **items, size_t count, select_cb cb);
+static void list_to_items(char ***items, size_t *count, void *list,
+    get_next next, get_name name);
+static void deinit_items(char ***items, size_t count);
+static void *get_next_chromecast(void *device);
+static void *get_next_dlna(void *device);
+static char *get_chromecast_name(void *device);
+static char *get_dlna_name(void *device);
+static void select_dlna_device(int i);
+static void select_chromecast_device(int i);
 
 void
 print_log(const char *format, ...)
@@ -110,6 +123,8 @@ interactive(void *arg)
     int new_log_height = 0;
     int old_log_height;
     char key = '\0';
+    char **items;
+    size_t count = 0;
 
     info.n_chdev = 0;
     info.n_dldev = 0;
@@ -167,11 +182,19 @@ interactive(void *arg)
         switch (key) {
             /* connect */
             case 'c':
-                select_chromedevice();
+                list_to_items(&items, &count,
+                    get_chromecast_device(),
+                    get_next_chromecast, get_chromecast_name);
+                select_items(items, count, select_chromecast_device);
+                deinit_items(&items, count);
                 continue;
             /* connect */
             case 'd':
-                select_dlna_device();
+                list_to_items(&items, &count,
+                    get_dlna_device(),
+                    get_next_dlna, get_dlna_name);
+                select_items(items, count, select_dlna_device);
+                deinit_items(&items, count);
                 continue;
             /* quit */
             case 'q':
@@ -218,115 +241,6 @@ print_help()
     fflush(stdout);
 }
 
-static void
-select_dlna_device()
-{
-    const struct Device *dev = get_dlna_device();
-    char key[3] = {0};
-    int n = 0;
-    int s = 0;
-    uint64_t signal;
-    while (dev) {
-        assert(n >= 0);
-        printf("\e[%d;3H\e[2K%s", n + 3, dev->name);
-        fflush(stdout);
-        dev = dev->next;
-        n++;
-    }
-
-    if (n == 0) {
-        return;
-    }
-
-    printf("\033[3;1H\u25B6");
-    fflush(stdout);
-
-    for (;;) {
-        if (read (0, &key, 3) < 1) {
-            error("read() failed\n\r");
-            continue;
-        }
-        if ((key[0] == '\n') || (key[0] == '\r')) {
-            clear_interactive();
-            signal = (uint64_t)((0xAAAA << 8) | (s & 0xF));
-            debug("Connecting to DLNA device [%6X]\n\r", signal);
-            write(efd, &signal, sizeof(signal));
-            break;
-        } else if (key[2] == KEY_UP) {
-            printf("\033[%d;1H ", s + 3);
-            s = (s - 1) < 0 ? 0 : (s - 1);
-            printf("\e[%d;1H\u25B6", s + 3);
-            fflush(stdout);
-        } else if (key[2] == KEY_DOWN) {
-            printf("\033[%d;1H ", s + 3);
-            s = (s + 1) >= n ? s : (s + 1);
-            printf("\e[%d;1H\u25B6", s + 3);
-            fflush(stdout);
-        } else if (key[0] == KEY_ESC) {
-            clear_interactive();
-            break;
-        } else {
-            debug("%x %x %x\n\r", key[0], key[1], key[2]);
-        }
-        key[2] = '\0';
-    }
-}
-
-static void
-select_chromedevice()
-{
-    const struct ChromecastDevice *dev = get_chromecast_device();
-    char key[3] = {0};
-    int n = 0;
-    int s = 0;
-    uint64_t signal;
-    while (dev) {
-        assert(n >= 0);
-        printf("\e[%d;3H\e[2K%s", n + 3, dev->name);
-        fflush(stdout);
-        dev = dev->next;
-        n++;
-    }
-
-    if (n == 0) {
-        return;
-    }
-
-    printf("\033[3;1H\u25B6");
-    fflush(stdout);
-
-    for (;;) {
-        if (read (0, &key, 3) < 1) {
-            error("read() failed\n\r");
-            continue;
-        }
-        if ((key[0] == '\n') || (key[0] == '\r')) {
-            info.sel_chdev = s;
-            clear_interactive();
-            signal = (uint64_t)((0xFFFF << 8) | (s & 0xF));
-            info("Connecting to device [%6X]\n\r", signal);
-            write(efd, &signal, sizeof(signal));
-            break;
-        } else if (key[2] == KEY_UP) {
-            printf("\033[%d;1H ", s + 3);
-            s = (s - 1) < 0 ? 0 : (s - 1);
-            printf("\e[%d;1H\u25B6", s + 3);
-            fflush(stdout);
-        } else if (key[2] == KEY_DOWN) {
-            printf("\033[%d;1H ", s + 3);
-            s = (s + 1) >= n ? s : (s + 1);
-            printf("\e[%d;1H\u25B6", s + 3);
-            fflush(stdout);
-        } else if (key[0] == KEY_ESC) {
-            clear_interactive();
-            break;
-        } else {
-            debug("%x %x %x\n\r", key[0], key[1], key[2]);
-        }
-        key[2] = '\0';
-    }
-}
-
 void
 print_device_cb()
 {
@@ -350,6 +264,31 @@ set_connected_chdev(void)
     update_status(dev->name);
 }
 
+void
+show_items(const void *container)
+{
+    int i;
+    char **items = NULL;
+    size_t l = ((struct DlnaContentContainer*)container)->size;
+    items = calloc(sizeof(char), l);
+    if (items == NULL) {
+        goto out;
+    }
+    for (i = 0; i < l; i++) {
+        items[i] = strdup(((struct DlnaContentContainer*)container)->content[i]->title);
+    }
+    select_items(items, l, NULL);
+    for (i = 0; i < l; i++) {
+        free(items[i]);
+    }
+    free(items);
+
+out:
+    return;
+}
+
+/**************************************************************************/
+
 static void
 update_status(const char *status)
 {
@@ -368,4 +307,154 @@ clear_interactive()
         printf("\e[%d;1H\e[2K", y);
     }
     fflush(stdout);
+}
+
+static void
+select_items(char **items, size_t count, select_cb cb)
+{
+    char key[3] = {0};
+    int i = 0;
+    int s = 0;
+
+    for (i = 0; i < count; i++) {
+        printf("\e[%d;3H\e[2K%s", i + 3, items[i]);
+        fflush(stdout);
+    }
+
+    if (count <= 0) {
+        return;
+    }
+
+    printf("\033[3;1H\u25B6");
+    fflush(stdout);
+
+    for (;;) {
+        if (read (0, &key, 3) < 1) {
+            error("read() failed\n\r");
+            continue;
+        }
+        if ((key[0] == '\n') || (key[0] == '\r')) {
+            clear_interactive();
+            if (cb != NULL) {
+                cb(s);
+            }
+            break;
+        } else if (key[2] == KEY_UP) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s - 1) < 0 ? 0 : (s - 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[2] == KEY_DOWN) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s + 1) >= count ? s : (s + 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[0] == KEY_ESC) {
+            clear_interactive();
+            break;
+        } else {
+            debug("%x %x %x\n\r", key[0], key[1], key[2]);
+        }
+        key[2] = '\0';
+    }
+}
+
+static void
+list_to_items(char ***items, size_t *count, void *list,
+    get_next next, get_name name)
+{
+    void *curr = list;
+    size_t n = 0;
+    int i;
+
+    if (!next || !name) {
+        goto out;
+    }
+
+    while (curr) {
+        curr = next(curr);
+        n++;
+    }
+
+    if (n <= 0) {
+        goto out;
+    }
+
+    *count = n;
+
+    (*items) = malloc(sizeof(char*) * n);
+    if ((*items) == NULL) {
+        goto out;
+    }
+
+    curr = list;
+    for (i = 0; i < n && curr; i++) {
+        (*items)[i] = strdup(name(curr));
+        curr = next(curr);
+    }
+
+out:
+    return;
+}
+
+static void
+deinit_items(char ***items, size_t count)
+{
+    int i;
+    for (i = 0; i < count; i++) {
+        free((*items)[i]);
+        (*items)[i] = NULL;
+    }
+    free((*items));
+    (*items) = NULL;
+}
+
+static void *
+get_next_chromecast(void *device)
+{
+    if ((struct ChromecastDevice *)device != NULL) {
+        return ((struct ChromecastDevice *)device)->next;
+    }
+    return NULL;
+}
+
+static void *
+get_next_dlna(void *device)
+{
+    if ((struct Device *)device != NULL) {
+        return ((struct Device *)device)->next;
+    }
+    return NULL;
+}
+
+static char *
+get_chromecast_name(void *device)
+{
+    if ((struct ChromecastDevice *)device != NULL) {
+        return ((struct ChromecastDevice *)device)->name;
+    }
+    return NULL;
+}
+
+static char *
+get_dlna_name(void *device)
+{
+    if ((struct Device *)device != NULL) {
+        return ((struct Device *)device)->name;
+    }
+    return NULL;
+}
+
+static void
+select_dlna_device(int i)
+{
+    uint64_t signal = (uint64_t)((0xAAAA << 8) | (i & 0xF));
+    write(efd, &signal, sizeof(signal));
+}
+
+static void
+select_chromecast_device(int i)
+{
+    uint64_t signal = (uint64_t)((0xFFFF << 8) | (i & 0xF));
+    write(efd, &signal, sizeof(signal));
 }

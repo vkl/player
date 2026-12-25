@@ -21,7 +21,6 @@
 #define REQUEST_CNT 5000
 #define MAX_BUFF_SZ 8192
 #define STACK_SIZE 128
-#define MAX_STR_LEN 256
 
 #define SOAP_BODY \
     "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">" \
@@ -46,23 +45,10 @@
     "\r\n" \
     "%s"
 
-struct DlnaContent {
-    char title[MAX_STR_LEN];
-    char id[MAX_STR_LEN];
-    char parent_id[MAX_STR_LEN];
-    char restricted[MAX_STR_LEN];
-    char class[MAX_STR_LEN];
-};
-
-struct DlnaContentContainer {
-    struct DlnaContent **content;
-    size_t size; 
-    size_t capacity;
-};
-
 static struct DlnaContentContainer *container;
 
-static void parse_soap_xml(const char *content, int content_len);
+static void parse_soap_xml(const char *content, int content_len,
+    show_items_cb cb);
 static void traverse(struct xml_node *root, const char *node_name,
     unsigned char **result);
 static void parse_content(struct xml_node *root,
@@ -178,7 +164,7 @@ out:
 }
 
 int
-parse_soap_response(int fd, struct Device **dev)
+parse_soap_response(int fd, struct Device **dev, show_items_cb cb)
 {
     int ret = -1;
     static unsigned char receivebuffer[MAX_BUFF_SZ];
@@ -215,7 +201,7 @@ parse_soap_response(int fd, struct Device **dev)
     body += 4;
     size_t body_len = (size_t)(receivebuffer + bf_s - (unsigned char *)body);
     debug("SOAP body length: %lu\n\r", body_len);
-    parse_soap_xml((char *)body, body_len);
+    parse_soap_xml((char *)body, body_len, cb);
     bf_s = 0;
     ret = 0;
 
@@ -224,7 +210,7 @@ out:
 }
 
 static void
-parse_soap_xml(const char *content, int content_len)
+parse_soap_xml(const char *content, int content_len, show_items_cb cb)
 {
     struct xml_node *root;
     struct xml_document *xml_doc = NULL;
@@ -274,10 +260,8 @@ parse_soap_xml(const char *content, int content_len)
         goto out;
     }
     parse_content(root, &container);
-    for (i = 0; i < container->size; i++) {
-        debug("%s %s %s\n\r", (char*)(container->content[i])->title,
-            (char*)(container->content[i])->id,
-            (char*)(container->content[i])->parent_id);
+    if (cb) {
+        cb(container);
     }
 
 out:

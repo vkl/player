@@ -335,7 +335,7 @@ out:
     return ret;
 }
 
-const struct ChromecastDevice *
+struct ChromecastDevice *
 get_chromecast_device()
 {
     return chromecast_device;

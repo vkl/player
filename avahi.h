@@ -29,6 +29,6 @@ void poll_avahi_client();
 char *get_chromecast_addr(int id);
 uint16_t get_chromecast_port(int id);
 const struct ChromecastDevice *get_chromecast_device_by_id(int id);
-const struct ChromecastDevice *get_chromecast_device();
+struct ChromecastDevice *get_chromecast_device();
 
 #endif

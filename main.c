@@ -116,7 +116,7 @@ main(int argc, char *argv[])
             } else {
                 info("SSL connection established successfully\n\r");
                 fds[0].events = POLLIN;
-                set_connected_chdev();
+                // set_connected_chdev();
                 // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
                 // queueMessage(&msgQueueItem, LAUNCH, NULL, RECEIVER_STATUS);
                 // queueMessage(&msgQueueItem, CONNECT, NULL, NONE);
@@ -302,7 +302,8 @@ main(int argc, char *argv[])
         if ((fds[4].revents & POLLIN) && curr_soap_dev) {
             debug("Receiving response for Device: %s\n\r",
                 curr_soap_dev ? curr_soap_dev->ipaddr : "unknown");
-            int rv = parse_soap_response(fds[4].fd, &curr_soap_dev);
+            int rv = parse_soap_response(fds[4].fd, &curr_soap_dev,
+                show_items);
             if (rv < 0) {
                 fds[4].fd = -1;
                 curr_soap_dev = NULL;
