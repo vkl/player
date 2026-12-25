@@ -14,7 +14,6 @@ create_ssl_connection(BIO **bio, const char *hostname)
 {
     SSL_CTX *ctx = NULL;
     SSL *ssl = NULL;
-    int timeout_connection = 5;
     int ret;
 
     if (bio == NULL || *bio == NULL) {

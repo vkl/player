@@ -24,21 +24,13 @@
 
 extern int efd;
 
-struct Info {
-    const struct ChromecastDevice *chromecast_device;
-    const struct Device *dlna_device;
-    int n_chdev;
-    int n_dldev;
-    int sel_chdev;
-    int connected_chdev;
-};
-
 static int height;
 static int log_height;
 static int log_row;
 static int width;
 static char **log_buffer;
 static struct Info info;
+static pthread_mutex_t log_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static int add_log(const char *format, va_list args);
 static void print_help();
@@ -52,8 +44,19 @@ print_log(const char *format, ...)
 {
     va_list args;
     va_start(args, format);
+
+    pthread_mutex_lock(&log_mutex);
+    if (log_buffer == NULL || log_height <= 0 || width <= 1) {
+        vfprintf(stderr, format, args);
+        pthread_mutex_unlock(&log_mutex);
+        va_end(args);
+        return;
+    }
+
     int pos = add_log(format, args);
     if (pos < 0) {
+        vfprintf(stderr, format, args);
+        pthread_mutex_unlock(&log_mutex);
         va_end(args);
         return;
     }
@@ -63,6 +66,7 @@ print_log(const char *format, ...)
         pos = (pos - 1) < 0 ? (log_height - 1) : (pos - 1);
     }
     fflush(stdout);
+    pthread_mutex_unlock(&log_mutex);
     va_end(args);
 }
 
@@ -76,6 +80,9 @@ add_log(const char *format, va_list args)
         return -1;
     }
     if (width <= 1) {
+        return -1;
+    }
+    if (log_buffer == NULL || log_height <= 0 || log_buffer[idx] == NULL) {
         return -1;
     }
     size_t prefix_length = strftime(log_buffer[idx], (size_t)width,
@@ -98,7 +105,11 @@ interactive(void *arg)
     struct termios old_termios_p;
     struct termios new_termios_p;
     struct winsize ws;
-    char key;
+    char **new_log_buffer = NULL;
+    char **old_log_buffer;
+    int new_log_height = 0;
+    int old_log_height;
+    char key = '\0';
 
     info.n_chdev = 0;
     info.n_dldev = 0;
@@ -119,22 +130,31 @@ interactive(void *arg)
         goto done;
     }
 
-    height = ws.ws_row;
-    width = ws.ws_col;
-    log_height = (height < 4) ? 4 : (int)(height * 0.25);
-    log_row = (height < 4) ? 0 : (height - log_height);
-    log_buffer = malloc(log_height * sizeof(char *));
-    if (log_buffer == NULL) {
+    int new_height = ws.ws_row;
+    int new_width = ws.ws_col;
+    new_log_height = (new_height < 4) ? 4 : (int)(new_height * 0.25);
+    int new_log_row = (new_height < 4) ? 0 : (new_height - new_log_height);
+    new_log_buffer = calloc((size_t)new_log_height, sizeof(char *));
+    if (new_log_buffer == NULL) {
         error("memory error\n\r");
         goto done;
     }
-    for (i = 0; i < log_height; i++) {
-        log_buffer[i] = calloc(width, sizeof(char));
-        if (log_buffer[i] == NULL) {
+    for (i = 0; i < new_log_height; i++) {
+        new_log_buffer[i] = calloc((size_t)new_width, sizeof(char));
+        if (new_log_buffer[i] == NULL) {
             error("memory error\n\r");
             goto done;
         }
     }
+
+    pthread_mutex_lock(&log_mutex);
+    height = new_height;
+    width = new_width;
+    log_height = new_log_height;
+    log_row = new_log_row;
+    log_buffer = new_log_buffer;
+    pthread_mutex_unlock(&log_mutex);
+    new_log_buffer = NULL;
 
     print_help();
 
@@ -168,14 +188,25 @@ done:
     write(efd, &signal, sizeof(signal));
     printf("\e[2J\e[H\e[?25h");
     tcsetattr(0, TCSANOW, &old_termios_p);
-    for (i = 0; i < log_height; i++) {
-        if (log_buffer[i] != NULL) {
-            free(log_buffer[i]);
-            log_buffer[i] = NULL;
+    if (new_log_buffer != NULL) {
+        for (i = 0; i < new_log_height; i++) {
+            free(new_log_buffer[i]);
         }
+        free(new_log_buffer);
     }
-    free(log_buffer);
+
+    pthread_mutex_lock(&log_mutex);
+    old_log_buffer = log_buffer;
+    old_log_height = log_height;
     log_buffer = NULL;
+    log_height = 0;
+    width = 0;
+    pthread_mutex_unlock(&log_mutex);
+
+    for (i = 0; i < old_log_height; i++) {
+        free(old_log_buffer[i]);
+    }
+    free(old_log_buffer);
     return NULL;
 }
 
@@ -218,7 +249,7 @@ select_dlna_device()
         if ((key[0] == '\n') || (key[0] == '\r')) {
             clear_interactive();
             signal = (uint64_t)((0xAAAA << 8) | (s & 0xF));
-            info("Connecting to DLNA device [%6X]\n\r", signal);
+            debug("Connecting to DLNA device [%6X]\n\r", signal);
             write(efd, &signal, sizeof(signal));
             break;
         } else if (key[2] == KEY_UP) {
@@ -235,7 +266,7 @@ select_dlna_device()
             clear_interactive();
             break;
         } else {
-            info("%x %x %x\n\r", key[0], key[1], key[2]);
+            debug("%x %x %x\n\r", key[0], key[1], key[2]);
         }
         key[2] = '\0';
     }
@@ -272,7 +303,6 @@ select_chromedevice()
         if ((key[0] == '\n') || (key[0] == '\r')) {
             info.sel_chdev = s;
             clear_interactive();
-            // update_status("Connecting...");
             signal = (uint64_t)((0xFFFF << 8) | (s & 0xF));
             info("Connecting to device [%6X]\n\r", signal);
             write(efd, &signal, sizeof(signal));
@@ -291,7 +321,7 @@ select_chromedevice()
             clear_interactive();
             break;
         } else {
-            info("%x %x %x\n\r", key[0], key[1], key[2]);
+            debug("%x %x %x\n\r", key[0], key[1], key[2]);
         }
         key[2] = '\0';
     }

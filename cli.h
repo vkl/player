@@ -12,6 +12,15 @@ typedef void (*event_cb) ();
 #define error(...) \
     print_log("ERROR: " __VA_ARGS__)
 
+struct Info {
+    const struct ChromecastDevice *chromecast_device;
+    const struct Device *dlna_device;
+    int n_chdev;
+    int n_dldev;
+    int sel_chdev;
+    int connected_chdev;
+};
+
 void *interactive(void *arg);
 void print_log(const char *format, ...);
 void print_device_cb();

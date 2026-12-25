@@ -3,8 +3,15 @@
 
 #include <stdint.h>
 #include <limits.h>
+#include <netinet/in.h>
 
 #include "cli.h"
+
+enum DeviceStatus {
+    DEVICE_STATUS_UNKNOWN,
+    DEVICE_STATUS_ONLINE,
+    DEVICE_STATUS_OFFLINE
+};
 
 struct Service {
     char type[NAME_MAX];
@@ -17,19 +24,36 @@ struct Service {
 
 struct Device {
     int id;
+    char ipaddr[INET6_ADDRSTRLEN];
+    uint16_t port;
+    char resource[PATH_MAX];
     char name[NAME_MAX];
     char presentationURL[PATH_MAX];
+    enum DeviceStatus status;
     struct Service *service;
     struct Device *next;
 };
 
-int discover_services(int fd);
+struct DeviceQueueNode {
+    struct Device *device;
+    struct DeviceQueueNode *next;
+};
+
+struct DeviceQueue {
+    struct DeviceQueueNode *head;
+    struct DeviceQueueNode *tail;
+    size_t count;
+};
+int discover_services(int fd, struct Device **current_device);
 void stop_discover_services(int fd);
-int start_discover_services(event_cb cb);
-int get_service_data(char *location);
-int get_service_data_xml(int fd);
+int start_discover_services();
+int get_device_cnt();
+void queue_device(struct DeviceQueue *device_queue,
+    struct Device *device);
+struct Device *dequeue_device(struct DeviceQueue *device_queue);
+struct Device *get_dlna_device();
+struct Device *get_dlna_device_by_id(int id);
 void deinit_device();
-const struct Device *get_dlna_device();
-const struct Device *get_dlna_device_by_id(int id);
+struct DeviceQueue *get_device_queue();
 
 #endif /* SSDP_H */

@@ -16,11 +16,15 @@
 #include "media.h"
 #include "tls.h"
 #include "ssdp.h"
+#include "soap.h"
+#include "dlna.h"
 
 #define MAX_CAST_FRAME_SIZE (16U * 1024U * 1024U)
 #define MAX_CAST_BUFFER_SIZE (MAX_CAST_FRAME_SIZE + 4096U)
 #define WAIT_FOR_TYPE_TIMEOUT_MS 5000
-#define POLL_FD 4
+#define POLL_FD 5
+
+static struct DeviceQueue device_queue;
 
 int efd;
 
@@ -28,7 +32,6 @@ int
 main(int argc, char *argv[])
 {
     const struct ChromecastDevice *current_device = NULL;
-    const struct Device *current_dlna_device = NULL;
 
     BIO *bio = NULL;
     SSL *ssl = NULL;
@@ -52,13 +55,15 @@ main(int argc, char *argv[])
     int sock, ssdp_sock;
     size_t mediacount = 0;
     struct timespec connectStart;
+    struct Device *curr_dev = NULL;
+    struct Device *curr_soap_dev = NULL;
 
     pthread_create(&interactive_id, NULL, interactive, NULL);
 
     bio = NULL; // create_socket_bio(hostname, port, AF_INET);
     sock = -1; // bio == NULL ? -1 : BIO_get_fd(bio, NULL);
     clock_gettime(CLOCK_MONOTONIC, &connectStart);
-    ssdp_sock = start_discover_services(print_dlna_cb);
+    ssdp_sock = start_discover_services();
     fds[0].fd = sock;
     fds[0].events = bio == NULL ? 0 : POLLIN | POLLOUT;
     fds[1].fd = efd;
@@ -67,6 +72,8 @@ main(int argc, char *argv[])
     fds[2].events = POLLIN;
     fds[3].fd = -1;
     fds[3].events = POLLIN;
+    fds[4].fd = -1;
+    fds[4].events = POLLIN;
 
     struct timespec start, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
@@ -88,7 +95,7 @@ main(int argc, char *argv[])
     for (;;) {
         bool receivedWaitForType = false;
 
-        int pollResult = poll(fds, 4, 500);
+        int pollResult = poll(fds, 5, 500);
         if (pollResult == -1) {
             error("poll error\n\r");
             goto end;
@@ -217,6 +224,10 @@ main(int argc, char *argv[])
                 // continue;
             // }
             switch (signal) {
+                case (char)'u':
+                    ssdp_sock = start_discover_services();
+                    fds[2].fd = ssdp_sock;
+                    break;
                 case (char)'x':
                     queueMessage(&msgQueueItem, CLOSE, NULL, NONE);
                     queueMessage(&msgQueueItem, GET_STATUS, NULL, NONE);
@@ -267,26 +278,68 @@ main(int argc, char *argv[])
                             BIO_free(bio);
                         }
                     } else if (((signal >> 8) & 0xFFFF) == 0xAAAA) {
-                        current_dlna_device = get_dlna_device_by_id((int)(signal & 0xF));
-                        if (current_dlna_device == NULL) {
+                        curr_soap_dev = get_dlna_device_by_id((int)(signal & 0xF));
+                        if (curr_soap_dev == NULL) {
                             break;
                         }
-                        info("Selected DLNA device: %s\n\r", current_dlna_device->name);
+                        debug("Selected DLNA device: %s\n\r", curr_soap_dev->name);
+                        fds[4].fd = send_soap_request(curr_soap_dev);
                     }
                     break;
             }
         }
 
+        /* Multicast SSDP discovery */
         if (fds[2].revents & POLLIN) {
-            // printf("Received SSDP event, discovering services...\n\r");
-            fds[3].fd = discover_services(ssdp_sock);
-            // fds[3].fd = get_service_data(0);
+            struct Device *new_device = NULL;
+            if (discover_services(ssdp_sock, &new_device) < 0) {
+                error("Failed to discover services\n\r");
+            } else {
+                queue_device(&device_queue, new_device);
+            }
         }
 
-        if (fds[3].revents & POLLIN) {
-            // printf("Receive service XML\n\r");
-            if (!get_service_data_xml(fds[3].fd)) {
+        if ((fds[4].revents & POLLIN) && curr_soap_dev) {
+            debug("Receiving response for Device: %s\n\r",
+                curr_soap_dev ? curr_soap_dev->ipaddr : "unknown");
+            int rv = parse_soap_response(fds[4].fd, &curr_soap_dev);
+            if (rv < 0) {
+                fds[4].fd = -1;
+                curr_soap_dev = NULL;
+            } else if (rv == 0) {
+                debug("SOAP response fully received for Device: %s\n\r",
+                    curr_soap_dev ? curr_soap_dev->ipaddr : "unknown");
+                curr_soap_dev = NULL;
+            }
+        }
+
+        /* Receive service XML */
+        if ((fds[3].revents & POLLIN) && curr_dev) {
+            debug("Receiving service XML for Device: %s\n\r",
+                curr_dev ? curr_dev->ipaddr : "unknown");
+            int rv = get_service_data_xml(fds[3].fd, &curr_dev);
+            if (rv < 0) {
                 fds[3].fd = -1;
+                curr_dev = NULL;
+            } else if (rv == 0) {
+                print_dlna_cb();
+                debug("Device name: %s\n\r", curr_dev->name);
+                curr_dev = NULL;
+            }
+        }
+
+        /* timer 0.5 sec */
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        elapsed = ((end.tv_sec - start.tv_sec) * 1000) +
+                ((end.tv_nsec - start.tv_nsec) / 1e6);
+        if ((elapsed >= 500) && (device_queue.count > 0) &&
+                (curr_dev == NULL)) {
+            clock_gettime(CLOCK_MONOTONIC, &start);
+            debug("Non updated devices: %d\n\r", device_queue.count);
+            curr_dev = dequeue_device(&device_queue);
+            if (curr_dev != NULL) {
+                debug("Getting service data for device: %s\n\r", curr_dev->ipaddr);
+                fds[3].fd = get_service_data(curr_dev);
             }
         }
 
