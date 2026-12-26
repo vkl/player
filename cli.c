@@ -16,6 +16,7 @@
 #include "avahi.h"
 #include "ssdp.h"
 #include "soap.h"
+#include "items.h"
 
 #define HELP "Select DLNA: d, Conn dev: c, Disconn dev: x, Play/Pause: p " \
     "Status: m, Quit:q"
@@ -28,6 +29,8 @@ typedef void* (*get_next) (void *);
 typedef char* (*get_name) (void *);
 
 extern int efd;
+extern struct ItemsContainer *items_chromecast;
+extern struct ItemsContainer *items_dlnadevice;
 
 static int height;
 static int log_height;
@@ -45,12 +48,11 @@ static void select_items(char **items, size_t count, select_cb cb);
 static void list_to_items(char ***items, size_t *count, void *list,
     get_next next, get_name name);
 static void deinit_items(char ***items, size_t count);
-static void *get_next_chromecast(void *device);
 static void *get_next_dlna(void *device);
-static char *get_chromecast_name(void *device);
 static char *get_dlna_name(void *device);
 static void select_dlna_device(int i);
 static void select_chromecast_device(int i);
+static void select_item(struct ItemsContainer *items, select_cb cb);
 
 void
 print_log(const char *format, ...)
@@ -125,6 +127,7 @@ interactive(void *arg)
     char key = '\0';
     char **items;
     size_t count = 0;
+    struct ItemsContainer *items_container = NULL;
 
     info.n_chdev = 0;
     info.n_dldev = 0;
@@ -182,19 +185,31 @@ interactive(void *arg)
         switch (key) {
             /* connect */
             case 'c':
-                list_to_items(&items, &count,
-                    get_chromecast_device(),
-                    get_next_chromecast, get_chromecast_name);
-                select_items(items, count, select_chromecast_device);
-                deinit_items(&items, count);
+                select_item(items_chromecast,
+                    select_chromecast_device);
                 continue;
             /* connect */
             case 'd':
-                list_to_items(&items, &count,
-                    get_dlna_device(),
-                    get_next_dlna, get_dlna_name);
-                select_items(items, count, select_dlna_device);
-                deinit_items(&items, count);
+                select_item(items_dlnadevice,
+                    NULL);
+                // list_to_items(&items, &count,
+                //     get_dlna_device(),
+                //     get_next_dlna, get_dlna_name);
+                // select_items(items, count, select_dlna_device);
+                // deinit_items(&items, count);
+                continue;
+            case 'i':
+                init_items_container(&items_container, 10);
+                add_item_container(&items_container, "foobar", NULL);
+                add_item_container(&items_container, "Music", NULL);
+                add_item_container(&items_container, "Video", NULL);
+                add_item_container(&items_container, "Pictures", NULL);
+                add_item_container(&items_container, "Test", NULL);
+                select_item(items_container, NULL);
+                deinit_items_container(&items_container);
+                continue;
+            case 'j':
+                select_item(items_dlnadevice, NULL);
                 continue;
             /* quit */
             case 'q':
@@ -259,8 +274,8 @@ void
 set_connected_chdev(void)
 {
     info.connected_chdev = info.sel_chdev;
-    const struct ChromecastDevice *dev = 
-        get_chromecast_device_by_id(info.connected_chdev);
+    const struct ChromecastDevice *dev = NULL;
+         // get_chromecast_device_by_id(info.connected_chdev);
     update_status(dev->name);
 }
 
@@ -410,28 +425,10 @@ deinit_items(char ***items, size_t count)
 }
 
 static void *
-get_next_chromecast(void *device)
-{
-    if ((struct ChromecastDevice *)device != NULL) {
-        return ((struct ChromecastDevice *)device)->next;
-    }
-    return NULL;
-}
-
-static void *
 get_next_dlna(void *device)
 {
     if ((struct Device *)device != NULL) {
         return ((struct Device *)device)->next;
-    }
-    return NULL;
-}
-
-static char *
-get_chromecast_name(void *device)
-{
-    if ((struct ChromecastDevice *)device != NULL) {
-        return ((struct ChromecastDevice *)device)->name;
     }
     return NULL;
 }
@@ -457,4 +454,61 @@ select_chromecast_device(int i)
 {
     uint64_t signal = (uint64_t)((0xFFFF << 8) | (i & 0xF));
     write(efd, &signal, sizeof(signal));
+}
+
+static void
+select_item(struct ItemsContainer *items, select_cb cb)
+{
+    char key[3] = {0};
+    int i = 0;
+    int s = 0;
+
+    if (items == NULL) {
+        goto out;
+    }
+
+    for (i = 0; i < items->size; i++) {
+        printf("\e[%d;3H\e[2K%s", i + 3, items->content[i]->name);
+        fflush(stdout);
+    }
+
+    if (items->size <= 0) {
+        return;
+    }
+
+    printf("\033[3;1H\u25B6");
+    fflush(stdout);
+
+    for (;;) {
+        if (read (0, &key, 3) < 1) {
+            error("read() failed\n\r");
+            continue;
+        }
+        if ((key[0] == '\n') || (key[0] == '\r')) {
+            clear_interactive();
+            if (cb != NULL) {
+                cb(s);
+            }
+            break;
+        } else if (key[2] == KEY_UP) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s - 1) < 0 ? 0 : (s - 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[2] == KEY_DOWN) {
+            printf("\033[%d;1H ", s + 3);
+            s = (s + 1) >= items->size ? s : (s + 1);
+            printf("\e[%d;1H\u25B6", s + 3);
+            fflush(stdout);
+        } else if (key[0] == KEY_ESC) {
+            clear_interactive();
+            break;
+        } else {
+            debug("%x %x %x\n\r", key[0], key[1], key[2]);
+        }
+        key[2] = '\0';
+    }
+
+out:
+    return;
 }

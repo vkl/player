@@ -22,6 +22,12 @@ struct Service {
     struct Service *next;
 };
 
+struct DeviceLocation {
+    char ipaddr[INET6_ADDRSTRLEN];
+    uint16_t port;
+    char resource[PATH_MAX];
+};
+
 struct Device {
     int id;
     char ipaddr[INET6_ADDRSTRLEN];
@@ -44,7 +50,9 @@ struct DeviceQueue {
     struct DeviceQueueNode *tail;
     size_t count;
 };
-int discover_services(int fd, struct Device **current_device);
+
+// int discover_services(int fd, struct Device **current_device);
+struct DeviceLocation *discover_services(int fd);
 void stop_discover_services(int fd);
 int start_discover_services();
 int get_device_cnt();

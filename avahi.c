@@ -10,6 +10,7 @@
 #include <avahi-common/error.h>
 
 #include "cli.h"
+#include "items.h"
 #include "avahi.h"
 
 #define AVAHI_RESOURCE_TYPE "_googlecast._tcp"
@@ -41,15 +42,14 @@ static void browse_callback(
     AVAHI_GCC_UNUSED AvahiLookupResultFlags flags,
     void* userdata);
 
-static void add_chromecast_device(const char *host, const char *address,
-    const uint16_t port, const char *txt);
-static void deinit_chromecast_device();
+static struct ChromecastDevice *add_chromecast_device(const char *host,
+    const char *address, const uint16_t port, const char *txt);
 
 static AvahiSimplePoll *simple_poll = NULL;
 static AvahiClient *client = NULL;
 static AvahiServiceBrowser *sb = NULL;
 
-static struct ChromecastDevice *chromecast_device;
+extern struct ItemsContainer *items_chromecast;
 
 static event_cb add_device_event_cb;
 
@@ -79,7 +79,6 @@ deinit_avahi_client()
         avahi_simple_poll_free(simple_poll);
         simple_poll = NULL;
     }
-    deinit_chromecast_device();
 }
 
 void
@@ -149,11 +148,8 @@ browse_callback(
             error("(Browser) %s\n\r",
                 avahi_strerror(avahi_client_errno(
                     avahi_service_browser_get_client(b))));
-            // avahi_simple_poll_quit(simple_poll);
             return;
         case AVAHI_BROWSER_NEW:
-            // error("(Browser) NEW: service '%s'"
-            //     " of type '%s' in domain '%s'\n", name, type, domain);
             /* We ignore the returned resolver object. In the callback
                function we free it. If the server is terminated before
                the callback function is called the server will free
@@ -166,14 +162,8 @@ browse_callback(
                         name, avahi_strerror(avahi_client_errno(c)));
             break;
         case AVAHI_BROWSER_REMOVE:
-            // error("(Browser) REMOVE: service"
-            //     " '%s' of type '%s' in domain '%s'\n", name, type, domain);
-            break;
         case AVAHI_BROWSER_ALL_FOR_NOW:
         case AVAHI_BROWSER_CACHE_EXHAUSTED:
-            // error("(Browser) %s\n",
-            //     event == AVAHI_BROWSER_CACHE_EXHAUSTED ?
-            //         "CACHE_EXHAUSTED" : "ALL_FOR_NOW");
             break;
     }
 }
@@ -221,64 +211,54 @@ resolve_callback(
             char a[AVAHI_ADDRESS_STR_MAX], *t;
             avahi_address_snprint(a, sizeof(a), address);
             t = avahi_string_list_to_string(txt);
-            add_chromecast_device(host_name, a, port, t);
+            struct ChromecastDevice *dev = add_chromecast_device(
+                host_name, a, port, t);
+            add_item_container(&items_chromecast,
+                dev->name,
+                (void*)dev);
             avahi_free(t);
         }
     }
     avahi_service_resolver_free(r);
 }
 
-static void
-deinit_chromecast_device()
-{
-    struct ChromecastDevice *current = chromecast_device;
-    struct ChromecastDevice *tmp;
-    while (current != NULL) {
-        tmp = current->next;
-        free(current);
-        current = tmp;
-    }
-}
-
-
-static void
+static struct ChromecastDevice*
 add_chromecast_device(const char *host, const char *address,
     const uint16_t port, const char *txt)
 {
-    struct ChromecastDevice **slot = &chromecast_device;
     int id = 0, sz = 0;
     char *start, *stop;
 
-    while (*slot != NULL) {
-        struct ChromecastDevice *current = *slot;
+    // while (*slot != NULL) {
+    //     struct ChromecastDevice *current = *slot;
 
-        if (strcmp(current->host, host) == 0) {
-            info("update chromcast device [%d]: %s %s %u\n\r",
-                current->id, current->host, current->address, current->port);
-            snprintf(current->address, sizeof(current->address), "%s", address);
-            snprintf(current->txt, sizeof(current->txt), "%s", txt);
-            current->port = port;
+    //     if (strcmp(current->host, host) == 0) {
+    //         info("update chromcast device [%d]: %s %s %u\n\r",
+    //             current->id, current->host, current->address, current->port);
+    //         snprintf(current->address, sizeof(current->address), "%s", address);
+    //         snprintf(current->txt, sizeof(current->txt), "%s", txt);
+    //         current->port = port;
 
-            start = strstr(txt, "fn=");
-            if (start == NULL) {
-                goto out;
-            }
-            stop = strstr(start, "\"");
-            if (start == NULL) {
-                goto out;
-            }
-            sz = stop - start - 3;
-            if (sz <= 0) {
-                goto out;
-            }
-            snprintf(current->name, sizeof(current->name),
-                "%.*s", sz, start + 3);
-            goto out;
-        }
+    //         start = strstr(txt, "fn=");
+    //         if (start == NULL) {
+    //             goto out;
+    //         }
+    //         stop = strstr(start, "\"");
+    //         if (start == NULL) {
+    //             goto out;
+    //         }
+    //         sz = stop - start - 3;
+    //         if (sz <= 0) {
+    //             goto out;
+    //         }
+    //         snprintf(current->name, sizeof(current->name),
+    //             "%.*s", sz, start + 3);
+    //         goto out;
+    //     }
 
-        id = current->id + 1;
-        slot = &current->next;
-    }
+    //     id = current->id + 1;
+    //     slot = &current->next;
+    // }
 
     struct ChromecastDevice *device = calloc(1, sizeof(*device));
     if (device == NULL) {
@@ -307,7 +287,7 @@ add_chromecast_device(const char *host, const char *address,
 
 done:
     device->port = port;
-    *slot = device;
+    // *slot = device;
     info("add chromcast device [%d]: %s %s %s %u\n\r",
         device->id, device->name, device->host, device->address, device->port);
     info("%s\n\r", device->txt);
@@ -316,27 +296,5 @@ done:
     }
 
 out:
-    return;
-}
-
-const struct ChromecastDevice *
-get_chromecast_device_by_id(int id)
-{
-    struct ChromecastDevice *current = chromecast_device;
-    struct ChromecastDevice *ret = NULL;
-    while (current != NULL) {
-        if (current->id == id) {
-            ret = current;
-            goto out;
-        }
-        current = current->next;
-    }
-out:
-    return ret;
-}
-
-struct ChromecastDevice *
-get_chromecast_device()
-{
-    return chromecast_device;
+    return device;
 }

@@ -1,3 +1,4 @@
+#include "dlna.h"
 #include <linux/limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 
 #include "ssdp.h"
 #include "cli.h"
+#include "items.h"
 
 #define MAX_SERVICE 2
 #define MAX_BUFF_SZ 8192
@@ -28,15 +30,20 @@
     "\r\n" \
     "\r\n"
 
-static void parse_service_data_xml(unsigned char *xml, size_t len,
-    struct Device **dev);
+extern struct ItemsContainer *items_dlnadevice;    
+
+// static void parse_service_data_xml(unsigned char *xml, size_t len,
+//     struct Device **dev);
 static void parse_service_list(struct xml_node *node, struct Device **dev);
+static void parse_service_data_xml(unsigned char *xml, size_t len);
 static inline void copy_content(char *dst, size_t len,
     struct xml_node *node);
 static struct Service *add_service(struct Device **dev);
 
+// int
+// get_service_data(struct Device *dev)
 int
-get_service_data(struct Device *dev)
+get_service_data(struct DeviceLocation *dev)
 {
     int rs, fd = -1;
     char *resource = NULL;
@@ -82,7 +89,7 @@ get_service_data(struct Device *dev)
     }
 
     info("Sent HTTP request to %s:%d%s\n\r", dev->ipaddr, dev->port, dev->resource);
-    dev->status = DEVICE_STATUS_ONLINE;
+    // dev->status = DEVICE_STATUS_ONLINE;
 
 out:
     free(resource);
@@ -90,17 +97,19 @@ out:
     return fd;
 }
 
+// int
+// get_service_data_xml(int fd, struct Device **dev)
 int
-get_service_data_xml(int fd, struct Device **dev)
+get_service_data_xml(int fd)
 {
     int ret = -1;
     static unsigned char receivebuffer[MAX_BUFF_SZ];
     static size_t bf_s = 0;
 
-    if (*dev == NULL) {
-        error("Device is NULL\n\r");
-        goto out;
-    }
+    // if (*dev == NULL) {
+    //     error("Device is NULL\n\r");
+    //     goto out;
+    // }
 
     ssize_t n = recv(fd, receivebuffer + bf_s,
         sizeof(receivebuffer) - 1 - bf_s, 0);
@@ -127,7 +136,8 @@ get_service_data_xml(int fd, struct Device **dev)
     }
     body += 4;
     size_t body_len = (size_t)(receivebuffer + bf_s - (unsigned char *)body);
-    parse_service_data_xml((unsigned char*)body, body_len, dev);
+    // parse_service_data_xml((unsigned char*)body, body_len, dev);
+    parse_service_data_xml((unsigned char*)body, body_len);
     bf_s = 0;
     ret = 0;
 
@@ -136,13 +146,15 @@ out:
 }
 
 static void
-parse_service_data_xml(unsigned char *xml, size_t len, struct Device **dev)
+parse_service_data_xml(unsigned char *xml, size_t len)
+// parse_service_data_xml(unsigned char *xml, size_t len, struct Device **dev)
 {
     int i;
     size_t n;
     struct xml_node *node, *root, *curr, *tmp;
     unsigned char *name;
     struct xml_document *xml_doc = NULL;
+    struct DlnaDevice *dlna_device = NULL;
 
     debug("Parse XML data: %lu\n\r", len);
 
@@ -176,6 +188,10 @@ parse_service_data_xml(unsigned char *xml, size_t len, struct Device **dev)
     debug("XML root\n\r");
 
     curr = root;
+    dlna_device = malloc(sizeof(*dlna_device));
+    if (dlna_device == NULL) {
+        goto out;
+    }
 
     while (curr != NULL) {
         tmp = curr;
@@ -198,15 +214,15 @@ parse_service_data_xml(unsigned char *xml, size_t len, struct Device **dev)
             }
             
             if (strcmp("friendlyName", (char *)name) == 0) {
-                debug("Parsing friendlyName for device: %s\n\r", (*dev)->ipaddr);
-                copy_content((*dev)->name,
-                    sizeof((*dev)->name), node);
+                // debug("Parsing friendlyName for device: %s\n\r", dlna_device->ipaddr);
+                copy_content(dlna_device->name,
+                    sizeof(dlna_device->name), node);
             } else if (strcmp("presentationURL", (char *)name) == 0) {
-                copy_content((*dev)->presentationURL,
-                sizeof((*dev)->presentationURL), node);
+                copy_content(dlna_device->presentationURL,
+                sizeof(dlna_device->presentationURL), node);
             } else if (strcmp("serviceList", (char *)name) == 0) {
                 free(name);
-                parse_service_list(node, dev);
+                // parse_service_list(node, dev);
                 break;
             }
             free(name);
@@ -215,6 +231,9 @@ parse_service_data_xml(unsigned char *xml, size_t len, struct Device **dev)
             break;
         }
     }
+
+    add_item_container(&items_dlnadevice, dlna_device->name,
+        (void*)dlna_device);
 
 out:
     if (xml_doc != NULL) {

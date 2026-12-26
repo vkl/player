@@ -13,8 +13,7 @@
 #include <unistd.h>
 #include <limits.h>
 
-#include "xml/xml.h"
-
+#include "items.h"
 #include "cli.h"
 #include "ssdp.h"
 
@@ -31,23 +30,28 @@
     "\r\n"
 
 static struct Device *device;
+extern struct ItemsContainer *items_dlnadevice;
 
 static int parse_service_location(char *buf, ssize_t buflen,
     char **location, char **host, char **port, char **resource);
 static struct Device *add_device(const char *host, const char *port,
     char *resource);
+static struct Device *
+    add_dlnadevice(const char *host, const char *port, char *resource);
 
-int
-discover_services(int fd, struct Device **current_device) {
-    int ret = 0;
+// int
+// discover_services(int fd, struct Device **current_device) {
+struct DeviceLocation *
+discover_services(int fd) {
     char *location = NULL;
     char *host = NULL;
     char *port = NULL;
     char *resource = NULL;
     static char receivebuffer[MAX_BUFF_SZ];
     struct sockaddr_in local_addr;
-    memset(&local_addr, 0, sizeof(local_addr));
+    struct DeviceLocation *device_location = NULL;
 
+    memset(&local_addr, 0, sizeof(local_addr));
     getsockname(fd, (struct sockaddr*)&local_addr, (socklen_t[]){sizeof(local_addr)});
 
     ssize_t n = recvfrom(fd, receivebuffer,
@@ -64,18 +68,27 @@ discover_services(int fd, struct Device **current_device) {
         }
         info("Location: %s, Host: %s, Port: %s, Resource: %s\n\r",
             location, host, port, resource);
-        *current_device = add_device(host, port, resource);
+        device_location = malloc(sizeof(*device_location));
+        if (device_location == NULL) {
+            goto out;
+        }
+        strcpy(device_location->ipaddr, host);
+        device_location->port = atoi(port);
+        strcpy(device_location->resource, resource);
+        // *current_device = add_device(host, port, resource);
+        // struct Device *dlna_device = add_dlnadevice(host, port, resource);
+        // add_item_container(&items_dlnadevice, dlna_device->ipaddr,
+        //     (void*)dlna_device);
         free(location);
         free(host);
         free(port);
         free(resource);
     } else if (n == -1) {
         error("recvfrom error\n\r");
-        ret = -1;
     }
 
 out:
-    return ret;
+    return device_location;
 }
 
 void
@@ -320,4 +333,26 @@ add_device(const char *host, const char *port, char *resource)
     strncpy((*curr)->resource, resource, PATH_MAX);
     (*curr)->status = DEVICE_STATUS_UNKNOWN;
     return *curr;
+}
+
+static struct Device *
+add_dlnadevice(const char *host, const char *port, char *resource)
+{
+    int id = 0;
+    struct Device *device;
+    device = malloc(sizeof(struct Device));
+    if (device == NULL) {
+        error( "memory error: device\n\r");
+        goto out;
+    }
+    device->id = id;
+    strncpy(device->ipaddr, host, INET6_ADDRSTRLEN);
+    device->port = atoi(port);
+    device->next = NULL;
+    device->service = NULL;
+    strncpy(device->resource, resource, PATH_MAX);
+    device->status = DEVICE_STATUS_UNKNOWN;
+
+out:
+    return device;
 }

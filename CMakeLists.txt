@@ -30,6 +30,8 @@ add_executable(player
     "${CMAKE_CURRENT_SOURCE_DIR}/avahi.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/soap.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/dlna.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/items.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/queue.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/ssdp.c")
 
 target_link_libraries(player OpenSSL::SSL OpenSSL::Crypto PkgConfig::AVAHI_CLIENT)

@@ -18,6 +18,8 @@
 #include "ssdp.h"
 #include "soap.h"
 #include "dlna.h"
+#include "items.h"
+#include "queue.h"
 
 #define MAX_CAST_FRAME_SIZE (16U * 1024U * 1024U)
 #define MAX_CAST_BUFFER_SIZE (MAX_CAST_FRAME_SIZE + 4096U)
@@ -25,6 +27,10 @@
 #define POLL_FD 5
 
 static struct DeviceQueue device_queue;
+static struct Queue queue;
+
+struct ItemsContainer *items_chromecast;
+struct ItemsContainer *items_dlnadevice;
 
 int efd;
 
@@ -57,6 +63,10 @@ main(int argc, char *argv[])
     struct timespec connectStart;
     struct Device *curr_dev = NULL;
     struct Device *curr_soap_dev = NULL;
+    struct DeviceLocation *curr_dev_loc = NULL;
+
+    init_items_container(&items_chromecast, 10);
+    init_items_container(&items_dlnadevice, 10);
 
     pthread_create(&interactive_id, NULL, interactive, NULL);
 
@@ -267,7 +277,11 @@ main(int argc, char *argv[])
                     break;
                 default:
                     if (((signal >> 8) & 0xFFFF) == 0xFFFF) {
-                        current_device = get_chromecast_device_by_id((int)(signal & 0xF));
+                        if ((items_chromecast->content == NULL) ||
+                            (items_chromecast->content[(int)(signal & 0xF)] == NULL)) {
+                            break;
+                        }
+                        current_device = (struct ChromecastDevice*)items_chromecast->content[(int)(signal & 0xF)]->data;
                         if (current_device == NULL) {
                             break;
                         }
@@ -291,12 +305,18 @@ main(int argc, char *argv[])
 
         /* Multicast SSDP discovery */
         if (fds[2].revents & POLLIN) {
-            struct Device *new_device = NULL;
-            if (discover_services(ssdp_sock, &new_device) < 0) {
+            struct DeviceLocation *device_location = discover_services(ssdp_sock);
+            if (device_location == NULL) {
                 error("Failed to discover services\n\r");
             } else {
-                queue_device(&device_queue, new_device);
+                queue_data(&queue, (void*)device_location);
             }
+            // struct Device *new_device = NULL;
+            // if (discover_services(ssdp_sock, &new_device) < 0) {
+            //     error("Failed to discover services\n\r");
+            // } else {
+            //     queue_device(&device_queue, new_device);
+            // }
         }
 
         if ((fds[4].revents & POLLIN) && curr_soap_dev) {
@@ -315,32 +335,45 @@ main(int argc, char *argv[])
         }
 
         /* Receive service XML */
-        if ((fds[3].revents & POLLIN) && curr_dev) {
+        if ((fds[3].revents & POLLIN) && curr_dev_loc) {
             debug("Receiving service XML for Device: %s\n\r",
-                curr_dev ? curr_dev->ipaddr : "unknown");
-            int rv = get_service_data_xml(fds[3].fd, &curr_dev);
+                curr_dev_loc ? curr_dev_loc->ipaddr : "unknown");
+            int rv = get_service_data_xml(fds[3].fd);
             if (rv < 0) {
                 fds[3].fd = -1;
-                curr_dev = NULL;
+                curr_dev_loc = NULL;
             } else if (rv == 0) {
                 print_dlna_cb();
-                debug("Device name: %s\n\r", curr_dev->name);
-                curr_dev = NULL;
+                // debug("Device name: %s\n\r", curr_dev->name);
+                curr_dev_loc = NULL;
             }
         }
 
         /* timer 0.5 sec */
+        // clock_gettime(CLOCK_MONOTONIC, &end);
+        // elapsed = ((end.tv_sec - start.tv_sec) * 1000) +
+        //         ((end.tv_nsec - start.tv_nsec) / 1e6);
+        // if ((elapsed >= 500) && (device_queue.count > 0) &&
+        //         (curr_dev == NULL)) {
+        //     clock_gettime(CLOCK_MONOTONIC, &start);
+        //     debug("Non updated devices: %d\n\r", device_queue.count);
+        //     curr_dev = dequeue_device(&device_queue);
+        //     if (curr_dev != NULL) {
+        //         debug("Getting service data for device: %s\n\r", curr_dev->ipaddr);
+        //         fds[3].fd = get_service_data(curr_dev);
+        //     }
+        // }
         clock_gettime(CLOCK_MONOTONIC, &end);
         elapsed = ((end.tv_sec - start.tv_sec) * 1000) +
                 ((end.tv_nsec - start.tv_nsec) / 1e6);
-        if ((elapsed >= 500) && (device_queue.count > 0) &&
-                (curr_dev == NULL)) {
+        if ((elapsed >= 500) && (queue.count > 0) &&
+                (curr_dev_loc == NULL)) {
             clock_gettime(CLOCK_MONOTONIC, &start);
-            debug("Non updated devices: %d\n\r", device_queue.count);
-            curr_dev = dequeue_device(&device_queue);
-            if (curr_dev != NULL) {
-                debug("Getting service data for device: %s\n\r", curr_dev->ipaddr);
-                fds[3].fd = get_service_data(curr_dev);
+            debug("Non updated devices: %d\n\r", queue.count);
+            curr_dev_loc = (struct DeviceLocation*)dequeue_data(&queue);
+            if (curr_dev_loc != NULL) {
+                debug("Getting service data for device: %s\n\r", curr_dev_loc->ipaddr);
+                fds[3].fd = get_service_data(curr_dev_loc);
             }
         }
 
@@ -410,6 +443,8 @@ end:
     BIO_free(bio);
     deinit_media(&data, mediacount);
     deinit_device();
+    deinit_items_container(&items_chromecast);
+    deinit_items_container(&items_dlnadevice);
     pthread_join(interactive_id, NULL);
     return res;
 }

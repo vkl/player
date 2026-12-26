@@ -20,7 +20,6 @@ struct ChromecastDevice {
     char txt[PATH_MAX];
     char name[PATH_MAX];
     uint16_t port;
-    struct ChromecastDevice *next;
 };
 
 void init_avahi_client(event_cb cb);
