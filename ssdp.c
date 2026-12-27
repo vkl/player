@@ -13,7 +13,6 @@
 #include <unistd.h>
 #include <limits.h>
 
-#include "items.h"
 #include "cli.h"
 #include "ssdp.h"
 
@@ -29,18 +28,9 @@
     "ST: urn:schemas-upnp-org:device:MediaServer:1\r\n" \
     "\r\n"
 
-static struct Device *device;
-extern struct ItemsContainer *items_dlnadevice;
-
 static int parse_service_location(char *buf, ssize_t buflen,
     char **location, char **host, char **port, char **resource);
-static struct Device *add_device(const char *host, const char *port,
-    char *resource);
-static struct Device *
-    add_dlnadevice(const char *host, const char *port, char *resource);
 
-// int
-// discover_services(int fd, struct Device **current_device) {
 struct DeviceLocation *
 discover_services(int fd) {
     char *location = NULL;
@@ -75,10 +65,6 @@ discover_services(int fd) {
         strcpy(device_location->ipaddr, host);
         device_location->port = atoi(port);
         strcpy(device_location->resource, resource);
-        // *current_device = add_device(host, port, resource);
-        // struct Device *dlna_device = add_dlnadevice(host, port, resource);
-        // add_item_container(&items_dlnadevice, dlna_device->ipaddr,
-        //     (void*)dlna_device);
         free(location);
         free(host);
         free(port);
@@ -146,95 +132,6 @@ start_discover_services()
 
 out:
     return fd;
-}
-
-struct Device *
-get_dlna_device()
-{
-    return device;
-}
-
-int
-get_device_cnt()
-{
-    int count = 0;
-    struct Device *curr = device;
-    while (curr != NULL) {
-        count++;
-        curr = curr->next;
-    }
-    return count;
-}
-
-void
-deinit_device()
-{
-    struct Device *curr_device = device;
-    struct Device *tmp_device;
-    struct Service *curr_service;
-    struct Service *tmp_service;
-    while (curr_device != NULL) {
-        curr_service = curr_device->service;
-        while (curr_service != NULL) {
-            tmp_service = curr_service->next;
-            free(curr_service);
-            curr_service = tmp_service;
-        }
-        tmp_device = curr_device->next;
-        free(curr_device);
-        curr_device = tmp_device;
-    }
-}
-
-struct Device *
-get_dlna_device_by_id(int id)
-{
-    struct Device *curr = device;
-    while (curr != NULL) {
-        if (id == (curr->id & 0xF)) {
-            return curr;
-        }
-        curr = curr->next;
-    }
-    return NULL;
-}
-
-void
-queue_device(struct DeviceQueue *device_queue,
-    struct Device *device)
-{
-    if (device == NULL) {
-        return;
-    }
-    if (device_queue->head == NULL) {
-        device_queue->head = malloc(sizeof(struct DeviceQueueNode));
-        device_queue->head->device = device;
-        device_queue->head->next = NULL;
-        device_queue->tail = device_queue->head;
-    } else {
-        device_queue->tail->next = malloc(sizeof(struct DeviceQueueNode));
-        device_queue->tail = device_queue->tail->next;
-        device_queue->tail->device = device;
-        device_queue->tail->next = NULL;
-    }
-    device_queue->count++;
-}
-    
-struct Device *
-dequeue_device(struct DeviceQueue *device_queue)
-{
-    struct DeviceQueueNode *node = device_queue->head;
-    if (node == NULL)
-        return NULL;
-
-    struct Device *device = node->device;
-    device_queue->head = node->next;
-    if (device_queue->head == NULL) {
-        device_queue->tail = NULL;
-    }
-    free(node);
-    device_queue->count--;
-    return device;
 }
 
 /***************************************************************************/
@@ -306,53 +203,4 @@ parse_service_location(char *buf, ssize_t buflen, char **location,
 
 out:
     return ret;
-}
-
-static struct Device *
-add_device(const char *host, const char *port, char *resource)
-{
-    int id = 0;
-    struct Device **curr = &device;
-    while ((*curr) != NULL) {
-        id = (*curr)->id + 1;
-        if (strcmp(host, (*curr)->ipaddr) == 0) {
-            return NULL;
-        }
-        curr = &(*curr)->next;
-    }
-    *curr = malloc(sizeof(struct Device));
-    if (*curr == NULL) {
-        error( "memory error: device\n\r");
-        return NULL;
-    }
-    (*curr)->id = id;
-    strncpy((*curr)->ipaddr, host, INET6_ADDRSTRLEN);
-    (*curr)->port = atoi(port);
-    (*curr)->next = NULL;
-    (*curr)->service = NULL;
-    strncpy((*curr)->resource, resource, PATH_MAX);
-    (*curr)->status = DEVICE_STATUS_UNKNOWN;
-    return *curr;
-}
-
-static struct Device *
-add_dlnadevice(const char *host, const char *port, char *resource)
-{
-    int id = 0;
-    struct Device *device;
-    device = malloc(sizeof(struct Device));
-    if (device == NULL) {
-        error( "memory error: device\n\r");
-        goto out;
-    }
-    device->id = id;
-    strncpy(device->ipaddr, host, INET6_ADDRSTRLEN);
-    device->port = atoi(port);
-    device->next = NULL;
-    device->service = NULL;
-    strncpy(device->resource, resource, PATH_MAX);
-    device->status = DEVICE_STATUS_UNKNOWN;
-
-out:
-    return device;
 }

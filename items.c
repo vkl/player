@@ -37,7 +37,7 @@ void
 add_item_container(struct ItemsContainer **container,
     const char *name, void *data)
 {
-    if ((*container == NULL) || (name == NULL)) {
+    if ((*container == NULL) || (name == NULL) || (data == NULL)) {
         goto out;
     }
 

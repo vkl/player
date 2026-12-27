@@ -12,6 +12,7 @@
 #include <limits.h>
 
 #include "cli.h"
+#include "dlna.h"
 #include "soap.h"
 #include "xml/xml.h"
 
@@ -59,7 +60,7 @@ static int init_dlna_container(struct DlnaContentContainer **container,
 static void deinit_dlna_container(struct DlnaContentContainer **container);
 
 int
-send_soap_request(const struct Device *dev)
+send_soap_request(const struct DlnaDevice *dev)
 {
     int fd = -1;
     char *body = NULL;
@@ -164,7 +165,7 @@ out:
 }
 
 int
-parse_soap_response(int fd, struct Device **dev, show_items_cb cb)
+parse_soap_response(int fd, struct DlnaDevice **dev, show_items_cb cb)
 {
     int ret = -1;
     static unsigned char receivebuffer[MAX_BUFF_SZ];
@@ -215,7 +216,6 @@ parse_soap_xml(const char *content, int content_len, show_items_cb cb)
     struct xml_node *root;
     struct xml_document *xml_doc = NULL;
     unsigned char *result = NULL;
-    int i;
 
     if (init_dlna_container(&container, 10) < 0) {
         goto out;
@@ -280,8 +280,9 @@ traverse(struct xml_node *root, const char *node_name,
     struct xml_node *stack[STACK_SIZE];
     size_t top = 0;
 
-    if (!root)
-        return;
+    if (!root) {
+        goto out;
+    }
 
     stack[top++] = root;
 
@@ -320,7 +321,7 @@ static void
 xml_unescape(char *result)
 {
     if (result == NULL) {
-        return;
+        goto out;
     }
     char *s = malloc(strlen(result) + 1);
     char *ptr = result;
@@ -361,6 +362,9 @@ xml_unescape(char *result)
     s[i] = '\0';
     strcpy(result, s);
     free(s);
+
+out:
+    return;
 }
 
 static void
@@ -372,8 +376,9 @@ parse_content(struct xml_node *root,
     uint8_t tmp[MAX_STR_LEN];
     int idx = -1;
 
-    if (!root)
-        return;
+    if (!root) {
+        goto out;
+    }
 
     stack[top++] = root;
 

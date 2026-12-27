@@ -14,7 +14,6 @@
 
 #include "cli.h"
 #include "avahi.h"
-#include "ssdp.h"
 #include "soap.h"
 #include "items.h"
 
@@ -45,11 +44,6 @@ static void print_help();
 static void clear_interactive();
 static void update_status(const char *status);
 static void select_items(char **items, size_t count, select_cb cb);
-static void list_to_items(char ***items, size_t *count, void *list,
-    get_next next, get_name name);
-static void deinit_items(char ***items, size_t count);
-static void *get_next_dlna(void *device);
-static char *get_dlna_name(void *device);
 static void select_dlna_device(int i);
 static void select_chromecast_device(int i);
 static void select_item(struct ItemsContainer *items, select_cb cb);
@@ -125,8 +119,6 @@ interactive(void *arg)
     int new_log_height = 0;
     int old_log_height;
     char key = '\0';
-    char **items;
-    size_t count = 0;
     struct ItemsContainer *items_container = NULL;
 
     info.n_chdev = 0;
@@ -183,20 +175,13 @@ interactive(void *arg)
             goto done;
         }
         switch (key) {
-            /* connect */
             case 'c':
                 select_item(items_chromecast,
                     select_chromecast_device);
                 continue;
-            /* connect */
             case 'd':
                 select_item(items_dlnadevice,
-                    NULL);
-                // list_to_items(&items, &count,
-                //     get_dlna_device(),
-                //     get_next_dlna, get_dlna_name);
-                // select_items(items, count, select_dlna_device);
-                // deinit_items(&items, count);
+                    select_dlna_device);
                 continue;
             case 'i':
                 init_items_container(&items_container, 10);
@@ -216,7 +201,6 @@ interactive(void *arg)
                 goto done;
                 break;
         }
-signal:
         signal = (uint64_t)key;
         write(efd, &signal, sizeof(signal));
     }
@@ -275,7 +259,6 @@ set_connected_chdev(void)
 {
     info.connected_chdev = info.sel_chdev;
     const struct ChromecastDevice *dev = NULL;
-         // get_chromecast_device_by_id(info.connected_chdev);
     update_status(dev->name);
 }
 
@@ -372,74 +355,6 @@ select_items(char **items, size_t count, select_cb cb)
         }
         key[2] = '\0';
     }
-}
-
-static void
-list_to_items(char ***items, size_t *count, void *list,
-    get_next next, get_name name)
-{
-    void *curr = list;
-    size_t n = 0;
-    int i;
-
-    if (!next || !name) {
-        goto out;
-    }
-
-    while (curr) {
-        curr = next(curr);
-        n++;
-    }
-
-    if (n <= 0) {
-        goto out;
-    }
-
-    *count = n;
-
-    (*items) = malloc(sizeof(char*) * n);
-    if ((*items) == NULL) {
-        goto out;
-    }
-
-    curr = list;
-    for (i = 0; i < n && curr; i++) {
-        (*items)[i] = strdup(name(curr));
-        curr = next(curr);
-    }
-
-out:
-    return;
-}
-
-static void
-deinit_items(char ***items, size_t count)
-{
-    int i;
-    for (i = 0; i < count; i++) {
-        free((*items)[i]);
-        (*items)[i] = NULL;
-    }
-    free((*items));
-    (*items) = NULL;
-}
-
-static void *
-get_next_dlna(void *device)
-{
-    if ((struct Device *)device != NULL) {
-        return ((struct Device *)device)->next;
-    }
-    return NULL;
-}
-
-static char *
-get_dlna_name(void *device)
-{
-    if ((struct Device *)device != NULL) {
-        return ((struct Device *)device)->name;
-    }
-    return NULL;
 }
 
 static void

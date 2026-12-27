@@ -36,7 +36,7 @@ add_executable(player
 
 target_link_libraries(player OpenSSL::SSL OpenSSL::Crypto PkgConfig::AVAHI_CLIENT)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(player PRIVATE -Wunused-variable -Wunused-function)
+    target_compile_options(player PRIVATE -Wall -Wunused-function)
 endif()
 include_directories(proto)
 # Set the output directory for executables

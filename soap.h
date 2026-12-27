@@ -2,7 +2,7 @@
 #define _SOAP_H
 
 #include "cli.h"
-#include "ssdp.h"
+#include "dlna.h"
 
 #define MAX_STR_LEN 256
 
@@ -20,7 +20,7 @@ struct DlnaContentContainer {
     size_t capacity;
 };
 
-int send_soap_request(const struct Device *device);
-int parse_soap_response(int fd, struct Device **dev, show_items_cb cb);
+int send_soap_request(const struct DlnaDevice *device);
+int parse_soap_response(int fd, struct DlnaDevice **dev, show_items_cb cb);
 
 #endif
